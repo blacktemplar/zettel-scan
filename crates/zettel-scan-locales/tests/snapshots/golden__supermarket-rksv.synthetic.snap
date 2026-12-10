@@ -1,0 +1,71 @@
+---
+source: crates/zettel-scan-locales/tests/golden.rs
+expression: parsed
+---
+{
+  "merchant": {
+    "value": "Supermarkt Beispiel",
+    "source": "merchant_map",
+    "confidence": 1.0
+  },
+  "date": {
+    "value": "2026-12-04T17:02:41",
+    "source": "qr_code",
+    "confidence": 1.0
+  },
+  "total": {
+    "value": "11.73",
+    "source": "qr_code",
+    "confidence": 1.0
+  },
+  "currency": "EUR",
+  "payment": {
+    "value": "debit_card",
+    "source": "rule",
+    "confidence": 1.0
+  },
+  "card_last4": "1234",
+  "line_items": [
+    {
+      "text": "BIO VOLLMILCH 3,5% 1L",
+      "amount": "1.69"
+    },
+    {
+      "text": "TOAST VOLLKORN 500G",
+      "amount": "2.19"
+    },
+    {
+      "text": "MINERALWASSER PRICKELND",
+      "amount": "0.79"
+    },
+    {
+      "text": "SPUELMITTEL ZITRONE",
+      "amount": "2.49"
+    },
+    {
+      "text": "ORANGENSAFT 1L",
+      "amount": "4.58"
+    },
+    {
+      "text": "RABATT AKTION",
+      "amount": "-0.30"
+    }
+  ],
+  "vat_breakdown": [
+    {
+      "rate": "20",
+      "gross": "7.85"
+    },
+    {
+      "rate": "10",
+      "gross": "3.88"
+    }
+  ],
+  "category": {
+    "value": "Groceries",
+    "source": "merchant_map",
+    "confidence": 1.0
+  },
+  "description": "Supermarkt Beispiel: Orangensaft, Spuelmittel Zitrone, Toast Vollkorn",
+  "review_reasons": []
+}

@@ -1,0 +1,200 @@
+//! The user's configuration, serializable so that platforms can store it.
+
+use std::{collections::BTreeMap, fmt};
+
+use regex::{Regex, RegexBuilder};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::receipt::{CardLast4, PaymentMethod};
+
+/// What the user configured. Secrets (such as a backend's token) are never part of it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// The codes of the locale packs to read receipts with, e.g. `["at", "de"]`; on a tie the
+    /// first wins.
+    pub locale_packs: Vec<String>,
+    /// The user's cards by their last four digits; a card found here decides the payment method.
+    #[serde(default)]
+    pub card_last4_map: BTreeMap<CardLast4, CardAccount>,
+    /// Rules naming the merchant (and its category) of a receipt; the first that applies wins.
+    #[serde(default)]
+    pub merchant_map: Vec<MerchantRule>,
+}
+
+/// A card of the user and the account it pays from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CardAccount {
+    pub kind: CardKind,
+    pub account: AccountRef,
+}
+
+/// Whether a card is a debit or a credit card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardKind {
+    Debit,
+    Credit,
+}
+
+impl From<CardKind> for PaymentMethod {
+    fn from(kind: CardKind) -> Self {
+        match kind {
+            CardKind::Debit => PaymentMethod::DebitCard,
+            CardKind::Credit => PaymentMethod::CreditCard,
+        }
+    }
+}
+
+/// An account of the booking backend: its backend-specific id and a name to show.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountRef {
+    pub id: String,
+    pub name: String,
+}
+
+/// Names the merchant of the receipts it matches, optionally with their category.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MerchantRule {
+    /// Which receipts the rule applies to.
+    #[serde(flatten)]
+    pub key: MerchantKey,
+    pub merchant: String,
+    pub category: Option<String>,
+}
+
+/// What a [`MerchantRule`] recognizes a merchant's receipts by.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MerchantKey {
+    /// The cash register id of the receipt's QR code (e.g. the RKSV Kassen-ID).
+    RegisterId(String),
+    /// A pattern matching one of the receipt's top rows.
+    Pattern(MerchantPattern),
+}
+
+/// A regex matched against receipt rows as recognized, ignoring case.
+#[derive(Debug, Clone)]
+pub struct MerchantPattern(Regex);
+
+impl MerchantPattern {
+    /// Compiles `pattern`.
+    ///
+    /// # Errors
+    ///
+    /// If `pattern` is no valid regex.
+    pub fn new(pattern: &str) -> Result<Self, regex::Error> {
+        RegexBuilder::new(pattern)
+            .case_insensitive(true)
+            .build()
+            .map(MerchantPattern)
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+
+    /// Whether the pattern matches somewhere in `text`.
+    pub fn is_match(&self, text: &str) -> bool {
+        self.0.is_match(text)
+    }
+}
+
+impl fmt::Display for MerchantPattern {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for MerchantPattern {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for MerchantPattern {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let pattern = String::deserialize(deserializer)?;
+        MerchantPattern::new(&pattern).map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn reads_a_full_config() {
+        let config: Config = serde_json::from_value(json!({
+            "locale_packs": ["at"],
+            "card_last4_map": {
+                "1234": { "kind": "debit", "account": { "id": "7", "name": "Giro" } },
+            },
+            "merchant_map": [
+                { "register_id": "KASSE-1", "merchant": "Bäckerei", "category": "Food" },
+                { "pattern": "^billa", "merchant": "BILLA", "category": null },
+            ],
+        }))
+        .unwrap();
+
+        assert_eq!(config.locale_packs, ["at"]);
+        let card = &config.card_last4_map[&CardLast4::new("1234").unwrap()];
+        assert_eq!(card.kind, CardKind::Debit);
+        assert_eq!(card.account.name, "Giro");
+        assert!(matches!(
+            &config.merchant_map[0].key,
+            MerchantKey::RegisterId(id) if id == "KASSE-1"
+        ));
+        assert!(matches!(
+            &config.merchant_map[1].key,
+            MerchantKey::Pattern(pattern) if pattern.is_match("Billa AG")
+        ));
+    }
+
+    #[test]
+    fn maps_and_rules_default_to_empty() {
+        let config: Config = serde_json::from_value(json!({ "locale_packs": ["at"] })).unwrap();
+
+        assert!(config.card_last4_map.is_empty());
+        assert!(config.merchant_map.is_empty());
+    }
+
+    #[test]
+    fn rejects_card_keys_that_are_not_four_digits() {
+        let card = json!({ "kind": "credit", "account": { "id": "1", "name": "" } });
+        for key in ["123", "12345", "12a4"] {
+            let config = json!({ "locale_packs": [], "card_last4_map": { key: card.clone() } });
+
+            assert!(serde_json::from_value::<Config>(config).is_err(), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_an_invalid_merchant_pattern() {
+        let config = json!({
+            "locale_packs": [],
+            "merchant_map": [{ "pattern": "(billa", "merchant": "BILLA", "category": null }],
+        });
+
+        assert!(serde_json::from_value::<Config>(config).is_err());
+    }
+
+    #[test]
+    fn round_trips_through_json() {
+        let json = json!({
+            "locale_packs": ["de"],
+            "card_last4_map": {
+                "0042": { "kind": "credit", "account": { "id": "3", "name": "Visa" } },
+            },
+            "merchant_map": [{ "pattern": "spar", "merchant": "SPAR", "category": "Food" }],
+        });
+
+        let config: Config = serde_json::from_value(json.clone()).unwrap();
+
+        assert_eq!(serde_json::to_value(&config).unwrap(), json);
+    }
+}

@@ -125,11 +125,15 @@ fn austrian_pack_finds_the_card_digits() {
     let at = pack("at");
 
     assert_eq!(
-        at.card_last4("Karte: ************4321").as_deref(),
+        at.card_last4("Karte: ************4321")
+            .as_ref()
+            .map(|digits| digits.as_str()),
         Some("4321")
     );
     assert_eq!(
-        at.card_last4("PAN XXXXXXXXXXXX 4321").as_deref(),
+        at.card_last4("PAN XXXXXXXXXXXX 4321")
+            .as_ref()
+            .map(|digits| digits.as_str()),
         Some("4321")
     );
 }
@@ -154,4 +158,67 @@ fn german_pack_recognizes_total_labels() {
     assert!(is_total_label(&de, "Endsumme"));
     assert!(is_total_label(&de, "Gesamtbetrag EUR"));
     assert!(!is_total_label(&de, "Zwischensumme"));
+}
+
+#[test]
+fn austrian_pack_skips_header_rows_that_are_no_merchant() {
+    let at = pack("at");
+
+    for text in [
+        "UID: ATU12345678",
+        "Tel. 01 234 56 78",
+        "Hauptstraße 12",
+        "Mariahilfer Str. 3a",
+        "1060 Wien",
+        "A-8010 Graz",
+        "www.example.at",
+        "Rechnung Nr. 4711",
+        "Willkommen!",
+    ] {
+        assert!(at.is_merchant_skipped(text), "{text:?}");
+    }
+    for text in ["Greißlerei Muster", "BILLA AG", "Bäckerei Ring"] {
+        assert!(!at.is_merchant_skipped(text), "{text:?}");
+    }
+}
+
+#[test]
+fn german_pack_skips_tax_ids() {
+    let de = pack("de");
+
+    for text in [
+        "USt-IdNr. DE123456789",
+        "St.-Nr. 12/345/67890",
+        "10115 Berlin",
+    ] {
+        assert!(de.is_merchant_skipped(text), "{text:?}");
+    }
+}
+
+#[test]
+fn packs_exclude_deposit_rows_from_items() {
+    for &code in BUILTIN {
+        assert!(
+            pack(code).is_item_excluded(&NormalizedText::new("Pfand 0,25")),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn builtin_set_has_the_locales_in_order_with_their_qr_parsers() {
+    let set = builtin_set(&["de", "at"]).unwrap();
+
+    let codes: Vec<_> = set.iter().map(|locale| locale.pack().code()).collect();
+    assert_eq!(codes, ["de", "at"]);
+    assert!(set.iter().all(|locale| locale.qr_parser().is_some()));
+}
+
+#[test]
+fn builtin_set_needs_known_codes() {
+    assert!(matches!(
+        builtin_set(&[] as &[&str]),
+        Err(LoadError::NoLocales)
+    ));
+    assert!(matches!(builtin_set(&["at", "xx"]), Err(LoadError::Unknown(code)) if code == "xx"));
 }

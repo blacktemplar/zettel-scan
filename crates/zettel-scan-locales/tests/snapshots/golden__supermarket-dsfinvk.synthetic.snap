@@ -1,0 +1,66 @@
+---
+source: crates/zettel-scan-locales/tests/golden.rs
+expression: parsed
+---
+{
+  "merchant": {
+    "value": "Frischmarkt Beispiel",
+    "source": "ocr",
+    "confidence": 0.5
+  },
+  "date": {
+    "value": "2026-12-05T16:21:09",
+    "source": "qr_code",
+    "confidence": 1.0
+  },
+  "total": {
+    "value": "11.74",
+    "source": "qr_code",
+    "confidence": 1.0
+  },
+  "currency": "EUR",
+  "payment": {
+    "value": "debit_card",
+    "source": "rule",
+    "confidence": 0.8
+  },
+  "card_last4": "9876",
+  "line_items": [
+    {
+      "text": "Kaffee Crema 500g",
+      "amount": "6.49"
+    },
+    {
+      "text": "Äpfel Elstar 1kg",
+      "amount": "2.49"
+    },
+    {
+      "text": "Brezel",
+      "amount": "0.78"
+    },
+    {
+      "text": "Spülmittel",
+      "amount": "1.98"
+    }
+  ],
+  "vat_breakdown": [
+    {
+      "rate": "19",
+      "gross": "8.47"
+    },
+    {
+      "rate": "7",
+      "gross": "3.27"
+    }
+  ],
+  "category": {
+    "value": null,
+    "source": "merchant_map",
+    "confidence": 0.0
+  },
+  "description": "Frischmarkt Beispiel: Kaffee Crema, Äpfel Elstar, Spülmittel",
+  "review_reasons": [
+    "merchant_guess",
+    "no_category"
+  ]
+}

@@ -101,7 +101,7 @@ pub(crate) fn fragment(text: &str) -> FragmentBuilder {
 
 /// Builds the JSON of a locale pack, by default a valid one with one date format (`%d.%m.%Y`),
 /// one total keyword (`SUMME`) and every other list empty.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct PackBuilder {
     json: serde_json::Value,
 }
@@ -116,6 +116,8 @@ impl PackBuilder {
                 "date_formats": ["%d.%m.%Y"],
                 "total_keywords": ["SUMME"],
                 "total_exclude": [],
+                "item_exclude": [],
+                "merchant_skip": [],
                 "payment": {
                     "cash": [],
                     "debit": [],

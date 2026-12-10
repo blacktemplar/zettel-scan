@@ -1,0 +1,18 @@
+{
+  "input": {
+    "config": {
+      "locale_packs": [
+        "at"
+      ]
+    },
+    "today": "2026-12-10",
+    "qr_payloads": [],
+    "captured_at": null
+  },
+  "expected": {
+    "merchant": "ELEKTRO PUNKT",
+    "date": "2026-11-15T13:05:00",
+    "total": "32.98",
+    "payment": "unknown"
+  }
+}

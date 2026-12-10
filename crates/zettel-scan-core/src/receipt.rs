@@ -26,7 +26,7 @@ pub struct ParsedReceipt {
     pub currency: String,
     pub payment: Field<PaymentMethod>,
     /// The last four digits of the card paid with, if printed.
-    pub card_last4: Option<String>,
+    pub card_last4: Option<CardLast4>,
     pub line_items: Vec<LineItem>,
     /// Per VAT rate, from the QR code when there is one.
     pub vat_breakdown: Vec<VatAmount>,
@@ -34,6 +34,14 @@ pub struct ParsedReceipt {
     pub description: String,
     /// Why the receipt needs the user's review; empty if it is safe to book automatically.
     pub review_reasons: Vec<ReviewReason>,
+}
+
+impl ParsedReceipt {
+    /// Whether the receipt must not be booked without review: one of its review reasons is
+    /// blocking.
+    pub fn needs_review(&self) -> bool {
+        self.review_reasons.iter().any(ReviewReason::is_blocking)
+    }
 }
 
 /// An extracted value with where it came from and how sure the pipeline is of it.
@@ -53,9 +61,10 @@ pub enum FieldSource {
     QrCode,
     Rule,
     Ocr,
-    Classifier,
     MerchantMap,
     UserInput,
+    /// The photo's metadata (such as when it was taken).
+    Photo,
     /// An enricher, by its id.
     Enricher(String),
 }
@@ -68,6 +77,37 @@ pub enum PaymentMethod {
     DebitCard,
     CreditCard,
     Unknown,
+}
+
+/// The last four digits of a card number: exactly four ASCII digits.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct CardLast4(String);
+
+impl CardLast4 {
+    /// `digits` if they are exactly four ASCII digits.
+    pub fn new(digits: &str) -> Option<Self> {
+        (digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| CardLast4(digits.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for CardLast4 {
+    type Error = String;
+
+    fn try_from(digits: String) -> Result<Self, Self::Error> {
+        CardLast4::new(&digits).ok_or_else(|| format!("{digits:?} is not four ASCII digits"))
+    }
+}
+
+impl From<CardLast4> for String {
+    fn from(digits: CardLast4) -> Self {
+        digits.0
+    }
 }
 
 /// One item line of a receipt.
@@ -111,11 +151,15 @@ pub enum ReviewReason {
     MerchantGuess,
     /// No category was found.
     NoCategory,
+    /// The QR code marks a training receipt: nothing was sold.
+    TrainingReceipt,
+    /// The QR code marks a cancellation (storno) of an earlier sale.
+    CancellationReceipt,
 }
 
 impl ReviewReason {
-    /// Whether the receipt must not be booked without review: a safety-critical field (total,
-    /// date, account) is uncertain. The other reasons are informational.
+    /// Whether the receipt must not be booked without review: a field that must be right (total,
+    /// date, account, category) is uncertain or missing. The other reasons are informational.
     pub fn is_blocking(&self) -> bool {
         match self {
             ReviewReason::MissingTotal
@@ -124,10 +168,11 @@ impl ReviewReason {
             | ReviewReason::DateFromPhoto
             | ReviewReason::ImplausibleDate
             | ReviewReason::UnknownPayment
-            | ReviewReason::AmbiguousPayment => true,
-            ReviewReason::TotalMismatch { .. }
-            | ReviewReason::MerchantGuess
-            | ReviewReason::NoCategory => false,
+            | ReviewReason::AmbiguousPayment
+            | ReviewReason::NoCategory
+            | ReviewReason::TrainingReceipt
+            | ReviewReason::CancellationReceipt => true,
+            ReviewReason::TotalMismatch { .. } | ReviewReason::MerchantGuess => false,
         }
     }
 }

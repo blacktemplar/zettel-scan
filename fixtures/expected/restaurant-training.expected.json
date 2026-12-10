@@ -1,0 +1,20 @@
+{
+  "input": {
+    "config": {
+      "locale_packs": [
+        "at"
+      ]
+    },
+    "today": "2026-12-10",
+    "qr_payloads": [
+      "_R1-AT1_GASTRO-7_5_2026-12-08T20:14:00_8,40_9,80_0,00_0,00_0,00_VFJB_4f2a91_cHJldg==_c2lnbmF0dXJl"
+    ],
+    "captured_at": null
+  },
+  "expected": {
+    "merchant": "Gasthaus Zum Beispiel",
+    "date": "2026-12-08T20:14:00",
+    "total": "18.20",
+    "payment": "cash"
+  }
+}

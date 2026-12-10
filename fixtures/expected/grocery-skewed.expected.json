@@ -1,0 +1,18 @@
+{
+  "input": {
+    "config": {
+      "locale_packs": [
+        "at"
+      ]
+    },
+    "today": "2026-12-10",
+    "qr_payloads": [],
+    "captured_at": null
+  },
+  "expected": {
+    "merchant": "Greißlerei Muster",
+    "date": "2026-12-10T14:32:00",
+    "total": "6.26",
+    "payment": "cash"
+  }
+}

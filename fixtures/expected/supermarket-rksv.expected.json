@@ -1,0 +1,36 @@
+{
+  "input": {
+    "config": {
+      "locale_packs": [
+        "at"
+      ],
+      "card_last4_map": {
+        "1234": {
+          "kind": "debit",
+          "account": {
+            "id": "1",
+            "name": "Girokonto"
+          }
+        }
+      },
+      "merchant_map": [
+        {
+          "register_id": "SUPER-0815",
+          "merchant": "Supermarkt Beispiel",
+          "category": "Groceries"
+        }
+      ]
+    },
+    "today": "2026-12-10",
+    "qr_payloads": [
+      "_R1-AT1_SUPER-0815_88231_2026-12-04T17:02:41_7,85_3,88_0,00_0,00_0,00_U2FsZQ==_4f2a91_cHJldg==_c2lnbmF0dXJl"
+    ],
+    "captured_at": "2026-12-04T17:05:12"
+  },
+  "expected": {
+    "merchant": "Supermarkt Beispiel",
+    "date": "2026-12-04T17:02:41",
+    "total": "11.73",
+    "payment": "debit_card"
+  }
+}

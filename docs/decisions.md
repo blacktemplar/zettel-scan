@@ -173,3 +173,76 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   and fixtures can come from photos without a phone. The Phase 8 desktop build can use it too.
 - **German accuracy is not a criterion** (it was the plan's VERIFY for `ocrs`): it is a
   development engine, and its recognition errors give the parser useful edge cases.
+
+## 2026-12-10: Field extraction pipeline (Phase 4)
+
+- **Signature:** `pipeline::parse(input, cfg, locales, today)`. Beyond the plan's, it takes
+  `today` (receipt-local): telling a future or over a year old date needs a reference, and the core
+  reads no clock (sans-IO, and tests must not depend on the date). It takes no classifier: see
+  *Categories by merchant rules, no classifier* below.
+- **`LocaleSet`** (in `zettel_scan_core::locale`) holds `Locale`s: a pack and its country's QR
+  parser (`Box<dyn ReceiptQrParser + Send + Sync>`; `&T` implements the trait too, for the
+  `'static` built-in parsers). It is non-empty by construction (first + rest). The receipt is
+  parsed with every locale and the best kept: the one whose QR parser read a code, else the fewest
+  blocking reasons, else the fewest reasons, else the first in the user's order.
+- **`Config`** has, for now, only what the pipeline uses: `locale_packs`, `card_last4_map`,
+  `merchant_map`; `backend`, `accounts`, `auto_book` and `tag` come with Phase 6. A card maps to
+  `CardAccount { kind: Debit | Credit, account }`, not just an `AccountRef` as the plan had: the
+  card must decide the payment method (the plan's way out of `Debit Mastercard`), and an account
+  alone does not say which. `MerchantRule` is keyed by `register_id` or a case-insensitive regex
+  `pattern` (validated on load), with an optional category. Card digits are a type, `CardLast4`
+  (four ASCII digits), also in `ParsedReceipt`.
+- **Two new pack keys,** since what they hold is country-specific: `item_exclude` (keywords of rows
+  that are no items but part of the total: deposit) and `merchant_skip` (regexes of header rows
+  that are no merchant name: VAT ids, phone, street, postcode, greetings). `total_exclude` rows
+  (subtotal, VAT) are neither total nor items.
+- **Date:** QR code → printed → photo. Printed dates are read at each word start with the first
+  format that reads one there; a date without a time gets the first time printed after it in the
+  row (`Datum: 05.12.2026 Zeit: 14:30`), else midnight. The chosen date is the plausible one first,
+  then the one nearest the top or bottom edge, then the topmost. An implausible date (after
+  `today` or before a year ago) is kept and flagged `ImplausibleDate` rather than replaced by the
+  photo's: a backlog of old receipts has correct old dates, and the flag blocks either way. The QR
+  code's date gets the same check (a register's clock may be wrong). A date from the photo has the
+  new source `FieldSource::Photo`.
+- **Total:** QR code → printed. The printed total is, of the rows with a total label and a positive
+  amount, the largest (the lowest row on a tie). The plan's "that also appears near the bottom" is
+  dropped: on a short receipt the total row is often in the top half (long footer, card slip), and
+  the same amount repeated on the card slip is a tie anyway. The items' sum (all amount rows above
+  the total except `total_exclude` ones; deposit included) within ±0.05 raises the confidence to
+  at least 0.95 and suppresses `LowConfidenceTotal`; otherwise a row confidence below 0.8 flags
+  it, and so does a missing one (an engine without confidences cannot vouch for the total).
+- **Line items:** rows with an amount above the total row, except total-labeled, `total_exclude`
+  and `item_exclude` rows, and quantity rows printed above their item, whose amount is the unit
+  price (label a count, optional unit, multiplication sign: `2 x 0,89`). A row whose label has no
+  word of letters (`2 x 0,79   1,58`, quantity below the name) takes the text of the row above it
+  if that has no amount. Without a printed total row there are no items
+  (nothing delimits them).
+- **Payment:** a card of `card_last4_map` → the QR code's payments (only cash → cash; partly cash
+  → `AmbiguousPayment`; non-cash → the card keywords, else `UnknownPayment`) → keywords. No method
+  found is `Some(PaymentMethod::Unknown)` with confidence 0, plus the review reason.
+- **Merchant:** rule by the QR code's register id → rule by pattern on the top 5 rows (rules in
+  config order) → guess: the first of the top 8 rows, above the first with an amount, with at
+  least 3 letters, no date, and no `merchant_skip` match, whitespace collapsed (always
+  `MerchantGuess`, also when nothing is found).
+- **Category:** the merchant rule's → none (`NoCategory`, blocking: a receipt is not booked
+  without a category). `FieldSource::Classifier` is gone.
+- **Description:** `"{merchant}: {items}"`, items the 3 most expensive without repeats, each of
+  its words with at least two letters and no digit (dropping quantities and sizes like `3,5%` or
+  `500g`), title-cased, cut to 20 characters; the whole cut to 100 characters, ending in `…` if
+  cut.
+- **New review reasons** `TrainingReceipt` and `CancellationReceipt` (both blocking), from the QR
+  code's kind; `ParsedReceipt::needs_review()` tells whether any reason is blocking. Reasons are
+  listed in pipeline order: kind, date, total, payment, merchant, category.
+- **Confidences** are rough for now: QR code and rules 1.0, keyword payment 0.8, merchant guess at
+  most 0.5, photo date 0.3, OCR values the row's lowest fragment confidence (0.5 without one).
+- **Golden tests** are in `zettel-scan-locales` (`tests/golden.rs`), since they need the real
+  packs and QR parsers, which the core cannot depend on. `zettel_scan_locales::builtin_set(codes)`
+  builds the `LocaleSet`. A receipt's `expected/<name>.expected.json` holds, besides the expected
+  merchant, date, total and payment, the pipeline's other input (config, `today`, QR payloads,
+  photo time), which belongs to the receipt, not to an engine; the format is in
+  `fixtures/README.md`. `insta` (with `json`) is a dev-dependency there. Seven synthetic fixtures,
+  generated by a throwaway script: a QR code each of RKSV (debit card, deposit, merchant by
+  register id) and DSFinV-K (picks `de` out of `at`, `de`), a credit card by its digits with
+  subtotal and VAT rows, a photo date, an ambiguous `Debit Mastercard` with a low-confidence total,
+  a training receipt, and the skewed grocery receipt of Phase 1. Private fixtures are not
+  golden-tested: their snapshots would be committed.

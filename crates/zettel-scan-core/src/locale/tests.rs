@@ -206,6 +206,42 @@ fn recognizes_total_labels() {
     }
 }
 
+#[test]
+fn excludes_rows_from_items_and_totals() {
+    let pack = PackBuilder::new()
+        .set("total_exclude", json!(["MWST"]))
+        .set("item_exclude", json!(["PFAND"]))
+        .build()
+        .unwrap();
+    let text = NormalizedText::new;
+
+    assert!(pack.is_item_excluded(&text("Pfand 0,25")));
+    assert!(!pack.is_item_excluded(&text("MwSt 20%")));
+    assert!(pack.is_total_excluded(&text("MwSt 20%")));
+    assert!(!pack.is_total_excluded(&text("Pfand 0,25")));
+    assert!(!pack.is_item_excluded(&text("Milch")));
+}
+
+#[test]
+fn skips_merchants_matching_a_pattern_in_any_case() {
+    let pack = PackBuilder::new()
+        .set("merchant_skip", json!([r"ATU\s?\d{8}", r"stra(ss|ß)e"]))
+        .build()
+        .unwrap();
+
+    for text in ["UID: ATU12345678", "Hauptstrasse 1", "HAUPTSTRASSE 1"] {
+        assert!(pack.is_merchant_skipped(text), "{text:?}");
+    }
+    assert!(!pack.is_merchant_skipped("Greißlerei Muster"));
+}
+
+#[test]
+fn rejects_an_invalid_merchant_skip_pattern() {
+    let pack = PackBuilder::new().set("merchant_skip", json!(["(TEL"]));
+
+    assert!(error_of(pack).contains("merchant_skip pattern \"(TEL\" is invalid"));
+}
+
 fn payment_pack() -> LocalePack {
     PackBuilder::new()
         .set("payment.cash", json!(["BAR", "GEGEBEN", "RÜCKGELD"]))
@@ -288,7 +324,11 @@ fn finds_the_last_four_card_digits() {
         "XXXXXXXXXXXX1234",
         "xxxx 1234",
     ] {
-        assert_eq!(pack.card_last4(text).as_deref(), Some("1234"), "{text:?}");
+        assert_eq!(
+            pack.card_last4(text).as_ref().map(|digits| digits.as_str()),
+            Some("1234"),
+            "{text:?}"
+        );
     }
 }
 
@@ -311,5 +351,10 @@ fn takes_the_first_participating_group() {
         .build()
         .unwrap();
 
-    assert_eq!(pack.card_last4("XXXX5678").as_deref(), Some("5678"));
+    assert_eq!(
+        pack.card_last4("XXXX5678")
+            .as_ref()
+            .map(|digits| digits.as_str()),
+        Some("5678")
+    );
 }

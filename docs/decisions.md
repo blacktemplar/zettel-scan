@@ -344,3 +344,26 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   neither.
 - `image` and `zettel-scan-qr` are optimized in dev builds too, like ocrs: the tests decode
   photo-sized images.
+
+## 2026-12-10: ocrs on receipt photos
+
+Measured on one real receipt photo (3000 × 4000, the receipt a third of its width): ocrs's
+default result had no total, no date and no item amount.
+
+- **ocrs resizes the whole image to its detection model's input (600 × 800), ignoring the
+  aspect ratio:** the receipt's text ends up a few pixels high, words are missed or cut (prices
+  lost their `1.`) and boxes are off. Now a first pass at that size only finds the text region
+  (from 2 % to 98 % of the words' left and right edges, so stray detections on the table don't
+  widen it; padded by 5 %); the region is scaled to the model's input width and detected in
+  strips of its input height, overlapping by 100 px, each word kept by the strip whose core holds
+  its center. Recognition still reads the full-resolution image. The model's input size is read
+  from the model. Tiling the whole photo in tiles of the model's size also worked but took 30 s
+  instead of about 4.
+- **The detection threshold is 0.5, not ocrs's 0.2** (`detect_text_pixels`, then ocrs's own steps
+  to boxes): at 0.2 the digits of prices printed directly above each other merge into one box
+  over several lines, which recognition cannot read. On the photo, the item amounts found went
+  from 0 to 5 at 0.2, 11 at 0.35, 13 at 0.5 and 10 at 0.65.
+- With the row and amount fixes above, the photo now gives total, date and payment right and
+  about half of the 23 item amounts; the rest are misread characters in the price column
+  (`1 99`, `Ao 89`), which vary with small changes of the geometry. Good enough for a development
+  engine; not tuned further on one receipt.

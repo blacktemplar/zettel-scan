@@ -1305,6 +1305,7 @@ dependencies = [
  "ocrs",
  "rten",
  "rten-imageproc",
+ "rten-tensor",
  "thiserror",
  "zettel-scan-core",
 ]

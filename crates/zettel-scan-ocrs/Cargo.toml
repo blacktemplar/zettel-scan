@@ -10,8 +10,7 @@ repository.workspace = true
 image.workspace = true
 ocrs.workspace = true
 rten.workspace = true
+rten-imageproc.workspace = true
+rten-tensor.workspace = true
 thiserror.workspace = true
 zettel-scan-core.workspace = true
-
-[dev-dependencies]
-rten-imageproc.workspace = true

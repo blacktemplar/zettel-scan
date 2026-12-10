@@ -76,6 +76,8 @@ docs.rs
 doc.rust-lang.org
 # Firefly III's, whose API PLAN.md says to check
 docs.firefly-iii.org
+# the German DSFinV-K specification (receipt QR code format)
+kassensichv.com
 
 # Zed's JSON/TOML language servers: the schema catalog
 www.schemastore.org

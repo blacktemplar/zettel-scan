@@ -94,6 +94,7 @@ fn austrian_pack_recognizes_payment_methods() {
             &["BAR", "Rückgeld 0,51"][..],
             PaymentMatch::Found(PaymentClass::Cash),
         ),
+        (&["B a r"], PaymentMatch::Found(PaymentClass::Cash)),
         (
             &["Gegeben BANKOMAT 12,34"],
             PaymentMatch::Found(PaymentClass::DebitCard),

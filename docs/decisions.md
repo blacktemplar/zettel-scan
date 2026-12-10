@@ -138,3 +138,14 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
 - **`QrReceiptData` gained `kind`** (`Sale`, `Training`, `Cancellation`; Phase 4 flags the latter
   two for review) **and `payments`** (cash/non-cash amounts, which the German code has; empty for
   RKSV). Only non-zero amounts go into `vat`.
+- **The parsers live in `zettel_scan_locales::qr`** (`RksvParser`, …), and
+  `qr::parser(code)` gives a built-in locale's parser; how Phase 4's `LocaleSet` holds them is left
+  to Phase 4. `zettel-scan-locales` now depends on `jiff` and `rust_decimal`.
+- **The RKSV parser is strict:** exactly 13 fields after a leading `_` (so a `_` inside the
+  register id makes the code invalid, as the spec forbids it); identifier `R1-AT<digits>`;
+  date-time exactly `YYYY-MM-DDThh:mm:ss`; amounts exactly `-?digits,dd`; register id, receipt
+  number and certificate non-empty; counter and both signatures non-empty Base64 (either
+  alphabet). The signature is not verified (that needs the certificate or the registered key).
+  Only the QR representation is parsed, not the OCR-code variant (Base32) or the URL variant.
+- **Storno detection is the `STO` marker only;** a cancellation's amounts are negative, so is
+  `total`.

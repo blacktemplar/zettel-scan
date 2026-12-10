@@ -777,6 +777,8 @@ dependencies = [
 name = "zettel-scan-locales"
 version = "0.1.0"
 dependencies = [
+ "jiff",
+ "rust_decimal",
  "thiserror",
  "toml",
  "zettel-scan-core",

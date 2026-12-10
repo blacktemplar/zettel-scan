@@ -73,4 +73,7 @@ formats with a time before the date-only ones: `%d.%m.%Y` also reads the date of
 3. Add tests like those of `at` and `de` in `crates/zettel-scan-locales/src/tests.rs` with lines
    from real receipts (made up or anonymized: never commit real receipts).
 4. If the country's receipts carry a machine-readable QR code with the total and the date,
-   implement `zettel_scan_core::qr::ReceiptQrParser` for it in `zettel-scan-locales`.
+   implement `zettel_scan_core::qr::ReceiptQrParser` for it in
+   `crates/zettel-scan-locales/src/qr/<code>.rs` and return it from `qr::parser()`. It must return
+   `None`, never panic, on anything that is not a well-formed code; test it with made-up payloads
+   (never a real receipt's signature).

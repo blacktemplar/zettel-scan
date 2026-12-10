@@ -5,6 +5,8 @@
 
 use zettel_scan_core::locale::LocalePack;
 
+pub mod qr;
+
 /// The codes of the built-in packs.
 pub const BUILTIN: &[&str] = &["at", "de"];
 

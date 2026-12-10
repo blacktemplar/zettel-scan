@@ -92,6 +92,65 @@ fn slightly_skewed_rows_keep_items_with_their_prices() {
 }
 
 #[test]
+fn tightly_spaced_tilted_lines_with_tall_prices_stay_apart() {
+    // The boxes of a photo of a real receipt: tilted by about 1.7°, lines about one box height
+    // apart, and two price boxes spanning several lines (`TALL`, `1.x`).
+    let boxes = [
+        ("DER", 0.3320, 0.3113, 0.0277, 0.0118),
+        ("BESTE", 0.3687, 0.3090, 0.0443, 0.0130),
+        ("PREIS", 0.4207, 0.3080, 0.0437, 0.0138),
+        ("A1", 0.3340, 0.3230, 0.0553, 0.0138),
+        ("A2", 0.3960, 0.3207, 0.0863, 0.0135),
+        ("1.39", 0.6333, 0.3165, 0.0350, 0.0125),
+        ("B1", 0.3360, 0.3360, 0.0540, 0.0138),
+        ("B2", 0.3980, 0.3337, 0.1120, 0.0138),
+        ("TALL", 0.6313, 0.3285, 0.0373, 0.0400),
+        ("1.", 0.6337, 0.3305, 0.0150, 0.0118),
+        ("C1", 0.3373, 0.3490, 0.0543, 0.0132),
+        ("C2", 0.3990, 0.3485, 0.0533, 0.0120),
+        ("C3", 0.4593, 0.3483, 0.0257, 0.0112),
+        ("D1", 0.3387, 0.3618, 0.0457, 0.0135),
+        ("D2", 0.3923, 0.3613, 0.0260, 0.0130),
+        ("D3", 0.4263, 0.3598, 0.0847, 0.0132),
+        ("1.x", 0.6327, 0.3563, 0.0140, 0.0123),
+        ("E1", 0.3390, 0.3748, 0.0463, 0.0138),
+        ("E2", 0.3930, 0.3743, 0.0360, 0.0125),
+        ("E3", 0.4357, 0.3733, 0.0420, 0.0120),
+        ("1.99", 0.6320, 0.3673, 0.0343, 0.0145),
+    ];
+    let ocr = boxes
+        .iter()
+        .fold(OcrBuilder::new(), |ocr, (text, x, y, w, h)| {
+            ocr.fragment(fragment(text).at(*x, *y).width(*w).height(*h))
+        })
+        .build();
+
+    let rows = rebuild(&ocr);
+
+    // The labels' rows; where the prices go is not the point.
+    let labels: Vec<Vec<&str>> = fragment_texts(&rows)
+        .into_iter()
+        .map(|texts| {
+            texts
+                .into_iter()
+                .filter(|text| !text.starts_with('1') && *text != "TALL")
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            vec!["DER", "BESTE", "PREIS"],
+            vec!["A1", "A2"],
+            vec!["B1", "B2"],
+            vec!["C1", "C2", "C3"],
+            vec!["D1", "D2", "D3"],
+            vec!["E1", "E2", "E3"],
+        ]
+    );
+}
+
+#[test]
 fn two_column_layout() {
     let ocr = OcrBuilder::new()
         .fragment(fragment("Datum: 10.12.2026").at(0.05, 0.20))

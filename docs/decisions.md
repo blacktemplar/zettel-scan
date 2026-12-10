@@ -264,3 +264,14 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   which names a single till.
 - **Deferred:** item keyword rules and a table of known chains in the locale packs (chain →
   neutral shop type → the user's category); added if real receipts show the need.
+
+## 2026-12-10: Rows by their fragments' mean center
+
+- **Found on a real receipt** (photo, ocrs): tightly spaced lines (about one box height apart) and
+  price boxes spanning two or three lines, where the detector read stacked prices as one word.
+  A fragment used to join a row if it overlapped the row's extent so far by half its height, and
+  joining grew the extent: such a tall box stretched the row into the next line, which then
+  joined too, and so on (three item lines and their prices ended up in one row).
+- **Now** a fragment joins the row if its (de-skewed) center is at most half a median fragment
+  height from the mean center of the row's fragments. A tall box joins one of the lines it spans
+  and no longer merges them. The test uses the boxes of that receipt with neutral texts.

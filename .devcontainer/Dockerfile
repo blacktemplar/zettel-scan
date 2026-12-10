@@ -63,9 +63,12 @@ COPY managed-settings.json /etc/claude-code/managed-settings.json
 COPY --chmod=755 gh /usr/local/bin/gh
 
 # remotes keep their SSH URLs for the host (.git/config is shared and read-only here), but only HTTPS
-# gets through the proxy; without credentials this fetches and cannot push
+# gets through the proxy; the repository is private, so git fetches with gh's token, which only reads
+# and so cannot push
 RUN git config --system url.https://github.com/.insteadOf git@github.com: \
-    && git config --system --add url.https://github.com/.insteadOf ssh://git@github.com/
+    && git config --system --add url.https://github.com/.insteadOf ssh://git@github.com/ \
+    && git config --system credential.https://github.com.helper \
+        '!/usr/local/bin/gh auth git-credential'
 
 RUN useradd --create-home --uid 1000 --shell /bin/bash dev \
     && mkdir -p /home/dev/.cargo /home/dev/.claude /home/dev/.cache \

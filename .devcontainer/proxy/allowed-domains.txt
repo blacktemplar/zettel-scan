@@ -80,6 +80,8 @@ docs.firefly-iii.org
 kassensichv.com
 # the ocrs OCR engine's models (scripts/fetch-ocrs-models.sh)
 ocrs-models.s3-accelerate.amazonaws.com
+# PaddleOCR's models (PP-OCRv5 Latin text detection and recognition)
+paddle-model-ecology.bj.bcebos.com
 
 # Zed's JSON/TOML language servers: the schema catalog
 www.schemastore.org

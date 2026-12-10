@@ -78,6 +78,7 @@ fn austrian_pack_recognizes_total_labels() {
         "Gesamt",
         "BETRAG",
         "HOFER PREIS EUR",
+        "ENDSUMME",
     ] {
         assert!(is_total_label(&at, text), "{text:?}");
     }

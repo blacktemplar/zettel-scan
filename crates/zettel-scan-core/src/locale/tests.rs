@@ -171,6 +171,26 @@ fn reads_a_two_digit_year() {
 #[test]
 fn reads_no_date_followed_by_a_digit() {
     assert_eq!(date_format("%d.%m.%y").parse_prefix("10.12.2026"), None);
+    assert_eq!(
+        date_format("%d.%m.%y").parse_prefix("10.12.202614:30"),
+        None
+    );
+}
+
+#[test]
+fn reads_a_date_followed_by_a_time_without_space() {
+    let parsed = date_format("%d.%m.%Y").parse_prefix("27.02.202613:49 0432/2");
+
+    assert_eq!(
+        parsed,
+        Some((
+            PrintedDate {
+                date: date(2026, 2, 27),
+                time: None
+            },
+            10
+        ))
+    );
 }
 
 #[test]

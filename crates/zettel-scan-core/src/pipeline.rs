@@ -11,7 +11,7 @@ use rust_decimal::Decimal;
 
 use crate::{
     config::{Config, MerchantKey, MerchantRule},
-    locale::{Locale, LocalePack, LocaleSet, PaymentClass, PaymentMatch},
+    locale::{self, Locale, LocalePack, LocaleSet, PaymentClass, PaymentMatch},
     normalize::NormalizedText,
     qr::{QrPaymentMethod, QrReceiptData, QrReceiptKind},
     receipt::{
@@ -274,7 +274,8 @@ impl<'a> Receipt<'a> {
     }
 
     /// The dates in `text`, each read at the start of a word with the first format that reads
-    /// one there. A date without a time gets the time printed after it in `text`, else midnight.
+    /// one there. A date without a time gets the time printed right after it (also without a
+    /// space, `27.02.202613:49`) or later in `text`, else midnight.
     fn dates_in<'t>(&'t self, text: &'t str) -> impl Iterator<Item = DateTime> + 't {
         word_starts(text).filter_map(move |start| {
             let rest = &text[start..];
@@ -285,6 +286,7 @@ impl<'a> Receipt<'a> {
                 .find_map(|format| format.parse_prefix(rest))?;
             let time = printed
                 .time
+                .or_else(|| locale::time_at_start(&rest[len..]))
                 .or_else(|| time_in(&rest[len..]))
                 .unwrap_or(Time::midnight());
             Some(printed.date.to_datetime(time))

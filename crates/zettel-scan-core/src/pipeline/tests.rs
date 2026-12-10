@@ -271,6 +271,13 @@ fn reads_a_two_digit_year_after_formats_with_four() {
 }
 
 #[test]
+fn reads_a_date_with_the_time_glued_to_it() {
+    let receipt = Parse::new().run(ReceiptBuilder::new().line("27.02.202613:4904322112986/2"));
+
+    assert_eq!(receipt.date.value, Some(date(2026, 2, 27).at(13, 49, 0, 0)));
+}
+
+#[test]
 fn prefers_a_plausible_date() {
     let receipt = Parse::new().run(
         ReceiptBuilder::new()

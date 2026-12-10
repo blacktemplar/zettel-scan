@@ -425,3 +425,6 @@ Found with `eval` on 16 receipt photos, read by ocrs and PaddleOCR:
 - **Keywords of five or more characters tolerate one misread or missing character** (`SAMME`,
   `SMME`, `ENDSUNME`, `PUCKGELD` on the photos), not an extra one, so `SUMMEN` still is no
   `SUMME`. Shorter keywords (`BAR`, `VISA`, `MWST`) match exactly: one edit is too much of them.
+- **A date may be followed by its time without a space** (`27.02.202613:49`, OCR losing the
+  space): a digit after a date still rejects it unless a time starts there, so `%d.%m.%y` still
+  does not read `10.12.2026` as `10.12.20`.

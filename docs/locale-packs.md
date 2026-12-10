@@ -69,7 +69,8 @@ first capture group that took part in the match must be exactly four ASCII digit
 
 **Dates** must stand at the start of the text tried and must not be followed by a digit. List
 formats with a time before the date-only ones: `%d.%m.%Y` also reads the date of
-`10.12.2026 14:30`, so the first format that matches should be the most complete. A year below 1000
+`10.12.2026 14:30`, so the first format that matches should be the most complete. A date followed by a
+digit is not read, unless a time starts there (`27.02.202613:49`). A year below 1000
 is never read, so `%d.%m.%Y` leaves `27.10.25` to a later `%d.%m.%y`.
 
 **Merchant:** without a rule of the user's merchant map, the merchant is guessed as the first of

@@ -1,7 +1,7 @@
 //! Locale packs: a country's currency, formats and receipt keywords, documented in
 //! `docs/locale-packs.md`.
 
-use std::fmt;
+use std::{fmt, sync::LazyLock};
 
 use jiff::{
     civil::{self, Date, Time},
@@ -197,6 +197,19 @@ pub enum PaymentMatch {
     Ambiguous,
 }
 
+/// The time of day (`13:49`, `9:05`, without seconds) at the start of `text`, whatever follows.
+pub(crate) fn time_at_start(text: &str) -> Option<Time> {
+    let captures = TIME_START.captures(text)?;
+    let number = |name| -> Option<i8> { captures.name(name)?.as_str().parse().ok() };
+    Time::new(number("hour")?, number("minute")?, 0, 0).ok()
+}
+
+static TIME_START: LazyLock<Regex> = LazyLock::new(|| {
+    // Allowed by AGENTS.md: the pattern is a literal and the tests run it.
+    Regex::new(r"^(?<hour>[01]?[0-9]|2[0-3]):(?<minute>[0-5][0-9])")
+        .expect("the time pattern is valid")
+});
+
 /// The earliest year a printed date is read with.
 const MIN_YEAR: i16 = 1000;
 
@@ -220,11 +233,13 @@ impl DateFormat {
 
     /// The date (and time, if the format has one) at the start of `text`, with the length of the
     /// text it was read from; `None` if `text` does not start with a valid date in this format
-    /// or a digit follows it (so `%d.%m.%y` does not read `10.12.2026` as `10.12.20`), or the
+    /// or a digit follows it that does not start a time (so `%d.%m.%y` does not read `10.12.2026`
+    /// as `10.12.20`, but `%d.%m.%Y` reads `27.02.202613:49`, as OCR reads a lost space), or the
     /// year is below 1000 (so `%d.%m.%Y` does not read `27.10.25` as the year 25).
     pub fn parse_prefix(&self, text: &str) -> Option<(PrintedDate, usize)> {
         let (parsed, len) = BrokenDownTime::parse_prefix(&self.format, text).ok()?;
-        if text.get(len..)?.starts_with(|c: char| c.is_ascii_digit()) {
+        let rest = text.get(len..)?;
+        if rest.starts_with(|c: char| c.is_ascii_digit()) && time_at_start(rest).is_none() {
             return None;
         }
         let date = parsed.to_date().ok()?;

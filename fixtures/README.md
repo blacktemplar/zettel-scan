@@ -38,3 +38,10 @@ The golden test (`crates/zettel-scan-locales/tests/golden.rs`) parses every rece
 `ParsedReceipt` with its snapshot in `crates/zettel-scan-locales/tests/snapshots/`. After a
 deliberate change, review the new snapshots and accept them (`cargo insta review`, or rerun with
 `INSTA_UPDATE=always`).
+
+`zettel-scan-cli eval` parses every fixture, the private ones included, with each engine's OCR
+result, once with the `qr_payloads` and once without (what the OCR alone gives), and prints which
+fields each parse got wrong and how many each engine got right. Besides the expected fields it
+checks the time (hour and minute) apart from the day, and whether the items add up to the
+expected total. A merchant counts as right if the expected name's words are in the parsed one
+(`HOFER` in `HOFER KG`).

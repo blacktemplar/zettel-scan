@@ -18,6 +18,8 @@ use zettel_scan_core::{
 };
 use zettel_scan_ocrs::Ocrs;
 
+mod eval;
+
 #[derive(Parser)]
 #[command(about)]
 struct Cli {
@@ -64,6 +66,13 @@ enum Command {
         models: Models,
         #[command(flatten)]
         parsing: Parsing,
+    },
+    /// Parses every fixture (fixtures/README.md) with each engine's OCR result, with and without
+    /// its QR codes, and prints which fields each got wrong and a summary per engine.
+    Eval {
+        /// The fixtures directory; its `private` subdirectory is read too.
+        #[arg(default_value = "fixtures")]
+        dir: PathBuf,
     },
 }
 
@@ -169,6 +178,7 @@ fn main() -> anyhow::Result<()> {
             };
             print_json(&parsing.parse(&input)?)
         }
+        Command::Eval { dir } => eval::run(&dir),
     }
 }
 

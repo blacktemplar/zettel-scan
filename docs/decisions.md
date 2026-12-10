@@ -400,3 +400,17 @@ default result had no total, no date and no item amount.
   four-digit formats listed first; a year below 1000 is now never read.
 - **Letter-spaced words** (`B a r`): single letters separated by one character each are one word
   for keyword matching. ocrs reads such a word as `Bar` anyway; other engines report the letters.
+
+## 2026-12-10: `eval` before Phase 8, to compare OCR engines
+
+- **`zettel-scan-cli eval` is built now rather than in Phase 8:** choosing a better desktop OCR
+  engine needs a measure over many receipts rather than tuning on one. It parses each fixture
+  with each engine's OCR result **with and without its QR payloads**: with them, the QR code
+  gives the date and total and hides how well the OCR read them.
+- **Checked fields:** merchant (the expected name's words in the parsed one, since merchants will
+  come from rules and the guess only needs to contain the name), day and time apart (printed times
+  have no seconds; a time missing on the receipt should not hide a right day), total, payment,
+  and whether the items add up to the expected total (a measure of the price column; receipts
+  with deposit rows fail it for every engine alike).
+- The fixture format is read by both the golden test and `eval`, each with its own few structs:
+  a shared module would put test tooling into a library crate.

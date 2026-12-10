@@ -17,6 +17,9 @@ decimal_separator = ","     # "," or "."
 date_formats = ["%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y", "%d.%m.%y"]
 total_keywords = ["SUMME", "GESAMT", "ZU ZAHLEN"]   # label the total's row
 total_exclude = ["ZWISCHENSUMME", "MWST"]           # rows with these are never the total
+item_exclude = ["PFAND"]    # rows that are no items but part of the total, such as deposit
+# regexes (case-insensitive) of header rows that are not the merchant's name
+merchant_skip = ['\bATU\s?\d{8}\b', '\b(TEL|FAX)\b', '^\s*\d{4}\s+\p{L}']
 
 [payment]
 cash = ["BAR", "GEGEBEN", "RÜCKGELD"]
@@ -31,6 +34,7 @@ fails loudly instead of being ignored. Loading also checks that:
 - `date_formats` is not empty, and each format prints a date and reads the full date back (a
   format without the year, or with a time zone, which receipts don't have, is rejected);
 - `total_keywords` is not empty, and no keyword is without letters or digits;
+- each `merchant_skip` pattern is a valid [regex](https://docs.rs/regex/latest/regex/#syntax);
 - each card pattern is a valid [regex](https://docs.rs/regex/latest/regex/#syntax) with a capture
   group.
 
@@ -62,6 +66,11 @@ first capture group that took part in the match must be exactly four ASCII digit
 **Dates** must stand at the start of the text tried and must not be followed by a digit. List
 formats with a time before the date-only ones: `%d.%m.%Y` also reads the date of
 `10.12.2026 14:30`, so the first format that matches should be the most complete.
+
+**Merchant:** without a rule of the user's merchant map, the merchant is guessed as the first of
+the top rows that has a few letters, no amount and no date, and that no `merchant_skip` pattern
+matches. Patterns match the text as recognized, ignoring case; list what heads receipts besides the
+shop's name: VAT ids, phone numbers, streets, postcodes, greetings.
 
 ## Adding a country
 

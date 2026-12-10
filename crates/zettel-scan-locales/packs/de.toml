@@ -6,6 +6,17 @@ decimal_separator = ","
 date_formats = ["%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y", "%d.%m.%y"]
 total_keywords = ["SUMME", "GESAMT", "GESAMTSUMME", "GESAMTBETRAG", "ENDSUMME", "ZU ZAHLEN", "TOTAL", "BETRAG"]
 total_exclude = ["ZWISCHENSUMME", "MWST", "UST", "NETTO", "GEGEBEN", "RÜCKGELD"]
+# rows that are no items but part of the total (total_exclude rows are neither)
+item_exclude = ["PFAND", "LEERGUT"]
+# regexes (case-insensitive) of header rows that are not the merchant's name
+merchant_skip = [
+    '\bDE\s?\d{9}\b', '\bST(EUER)?[.-]*\s?NR\b',
+    '\b(UID|TEL|TELEFON|FAX)\b',
+    '(STRA(SS|ß)E|STR\.|GASSE|PLATZ|WEG|ALLEE|RING|ZEILE)\s*\d',
+    '^\s*(D-)?\d{5}\s+\p{L}',
+    '(WWW\.|HTTPS?://|@)',
+    '\b(RECHNUNG|BELEG|KASSE|FILIALE|WILLKOMMEN|DANKE)\b',
+]
 
 [payment]
 cash = ["BAR", "BARGELD", "BARZAHLUNG", "GEGEBEN", "RÜCKGELD"]

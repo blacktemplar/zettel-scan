@@ -27,6 +27,8 @@ pub struct LocalePack {
     date_formats: Vec<DateFormat>,
     total_keywords: Vec<Keyword>,
     total_exclude: Vec<Keyword>,
+    item_exclude: Vec<Keyword>,
+    merchant_skip: Vec<Regex>,
     cash: Vec<Keyword>,
     debit: Vec<Keyword>,
     credit: Vec<Keyword>,
@@ -56,7 +58,27 @@ impl LocalePack {
     /// Whether `text` labels the total: it contains a total keyword and no excluded one (such as
     /// `ZWISCHENSUMME` or `MWST`).
     pub fn is_total_label(&self, text: &NormalizedText) -> bool {
-        contains_any(text, &self.total_keywords) && !contains_any(text, &self.total_exclude)
+        contains_any(text, &self.total_keywords) && !self.is_total_excluded(text)
+    }
+
+    /// Whether `text` contains a `total_exclude` keyword (such as `ZWISCHENSUMME` or `MWST`): its
+    /// row is neither the total nor an item.
+    pub fn is_total_excluded(&self, text: &NormalizedText) -> bool {
+        contains_any(text, &self.total_exclude)
+    }
+
+    /// Whether `text` contains an `item_exclude` keyword (such as `PFAND`): its row is no item,
+    /// though its amount is part of the total.
+    pub fn is_item_excluded(&self, text: &NormalizedText) -> bool {
+        contains_any(text, &self.item_exclude)
+    }
+
+    /// Whether `text` (as recognized, not normalized) is no merchant name: a `merchant_skip`
+    /// pattern (such as a street or a VAT id) matches it.
+    pub fn is_merchant_skipped(&self, text: &str) -> bool {
+        self.merchant_skip
+            .iter()
+            .any(|pattern| pattern.is_match(text))
     }
 
     /// The payment method `texts` (typically all rows of a receipt) name.
@@ -215,6 +237,10 @@ pub enum PackError {
         pattern: String,
         error: regex::Error,
     },
+    InvalidMerchantSkipPattern {
+        pattern: String,
+        error: regex::Error,
+    },
     /// A card pattern has no capture group for the digits.
     CardPatternWithoutGroup(String),
 }
@@ -245,6 +271,9 @@ impl fmt::Display for PackError {
             PackError::InvalidCardPattern { pattern, error } => {
                 write!(f, "card pattern {pattern:?} is invalid: {error}")
             }
+            PackError::InvalidMerchantSkipPattern { pattern, error } => {
+                write!(f, "merchant_skip pattern {pattern:?} is invalid: {error}")
+            }
             PackError::CardPatternWithoutGroup(pattern) => {
                 write!(f, "card pattern {pattern:?} has no capture group")
             }
@@ -256,7 +285,8 @@ impl std::error::Error for PackError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             PackError::DateFormat { error, .. } => Some(error),
-            PackError::InvalidCardPattern { error, .. } => Some(error),
+            PackError::InvalidCardPattern { error, .. }
+            | PackError::InvalidMerchantSkipPattern { error, .. } => Some(error),
             _ => None,
         }
     }
@@ -272,6 +302,8 @@ struct RawPack {
     date_formats: Vec<String>,
     total_keywords: Vec<String>,
     total_exclude: Vec<String>,
+    item_exclude: Vec<String>,
+    merchant_skip: Vec<String>,
     payment: RawPayment,
 }
 
@@ -312,6 +344,12 @@ impl TryFrom<RawPack> for LocalePack {
                 .collect::<Result<_, _>>()?,
             total_keywords: keywords("total_keywords", raw.total_keywords)?,
             total_exclude: keywords("total_exclude", raw.total_exclude)?,
+            item_exclude: keywords("item_exclude", raw.item_exclude)?,
+            merchant_skip: raw
+                .merchant_skip
+                .into_iter()
+                .map(merchant_skip_pattern)
+                .collect::<Result<_, _>>()?,
             cash: keywords("payment.cash", payment.cash)?,
             debit: keywords("payment.debit", payment.debit)?,
             credit: keywords("payment.credit", payment.credit)?,
@@ -334,6 +372,14 @@ fn keywords(list: &'static str, texts: Vec<String>) -> Result<Vec<Keyword>, Pack
             })
         })
         .collect()
+}
+
+/// Compiles a `merchant_skip` pattern, case-insensitively.
+fn merchant_skip_pattern(pattern: String) -> Result<Regex, PackError> {
+    match RegexBuilder::new(&pattern).case_insensitive(true).build() {
+        Ok(regex) => Ok(regex),
+        Err(error) => Err(PackError::InvalidMerchantSkipPattern { pattern, error }),
+    }
 }
 
 /// Compiles a card pattern, case-insensitively (`xxxx1234` as well as `XXXX1234`).

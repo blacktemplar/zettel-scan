@@ -116,6 +116,8 @@ impl PackBuilder {
                 "date_formats": ["%d.%m.%Y"],
                 "total_keywords": ["SUMME"],
                 "total_exclude": [],
+                "item_exclude": [],
+                "merchant_skip": [],
                 "payment": {
                     "cash": [],
                     "debit": [],

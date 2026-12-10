@@ -1,0 +1,9 @@
+[package]
+name = "zettel-scan-core"
+description = "Pure receipt-parsing and booking logic of zettel-scan: no I/O, no platform dependencies."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

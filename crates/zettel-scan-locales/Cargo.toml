@@ -1,0 +1,9 @@
+[package]
+name = "zettel-scan-locales"
+description = "Locale packs (keywords, formats) and country QR parsers for zettel-scan."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

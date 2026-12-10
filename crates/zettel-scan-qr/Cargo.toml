@@ -1,0 +1,9 @@
+[package]
+name = "zettel-scan-qr"
+description = "Portable QR decoding from image bytes for zettel-scan."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

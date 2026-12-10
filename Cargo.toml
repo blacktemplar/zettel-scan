@@ -1,6 +1,14 @@
-[package]
-name = "zettel-scan"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/blacktemplar/zettel-scan"
 
-[dependencies]
+[workspace.dependencies]
+zettel-scan-core = { path = "crates/zettel-scan-core", version = "0.1.0" }
+zettel-scan-locales = { path = "crates/zettel-scan-locales", version = "0.1.0" }
+zettel-scan-qr = { path = "crates/zettel-scan-qr", version = "0.1.0" }

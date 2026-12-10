@@ -1,0 +1,157 @@
+use std::{collections::BTreeSet, fs, path::Path};
+
+use zettel_scan_core::{
+    amount::DecimalSeparator,
+    locale::{PaymentClass, PaymentMatch},
+    normalize::NormalizedText,
+};
+
+use super::*;
+
+fn pack(code: &str) -> LocalePack {
+    builtin(code).unwrap()
+}
+
+fn payment(pack: &LocalePack, rows: &[&str]) -> PaymentMatch {
+    let rows: Vec<_> = rows.iter().map(|row| NormalizedText::new(row)).collect();
+    pack.payment(&rows)
+}
+
+fn is_total_label(pack: &LocalePack, text: &str) -> bool {
+    pack.is_total_label(&NormalizedText::new(text))
+}
+
+#[test]
+fn every_builtin_pack_loads_under_its_code() {
+    for &code in BUILTIN {
+        assert_eq!(pack(code).code(), code);
+    }
+}
+
+#[test]
+fn builtin_lists_every_pack_file() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("packs");
+    let files: BTreeSet<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    let expected: BTreeSet<_> = BUILTIN.iter().map(|code| format!("{code}.toml")).collect();
+
+    assert_eq!(files, expected);
+}
+
+#[test]
+fn rejects_an_unknown_code() {
+    assert!(matches!(builtin("xx"), Err(LoadError::Unknown(code)) if code == "xx"));
+}
+
+#[test]
+fn reports_where_a_pack_is_invalid() {
+    let error = parse("code = \"xx\"\ncolour = 1\n")
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("unknown field `colour`"), "{error}");
+    assert!(error.contains("line 2"), "{error}");
+}
+
+#[test]
+fn austrian_pack_reads_euro_amounts_and_dates() {
+    let at = pack("at");
+
+    assert_eq!(at.currency(), "EUR");
+    assert_eq!(at.decimal_separator(), DecimalSeparator::Comma);
+    let dates: Vec<_> = at
+        .date_formats()
+        .iter()
+        .filter_map(|format| format.parse_prefix("10.12.2026 14:30:05"))
+        .collect();
+    assert_eq!(dates.len(), 3, "all but the two-digit year one: {dates:?}");
+}
+
+#[test]
+fn austrian_pack_recognizes_total_labels() {
+    let at = pack("at");
+
+    for text in ["SUMME", "Summe EUR", "Zu zahlen", "Gesamt", "BETRAG"] {
+        assert!(is_total_label(&at, text), "{text:?}");
+    }
+    for text in [
+        "Zwischensumme",
+        "MwSt 20% Summe",
+        "Netto Summe",
+        "Gegeben",
+        "Rückgeld",
+    ] {
+        assert!(!is_total_label(&at, text), "{text:?}");
+    }
+}
+
+#[test]
+fn austrian_pack_recognizes_payment_methods() {
+    let at = pack("at");
+
+    for (rows, expected) in [
+        (
+            &["BAR", "Rückgeld 0,51"][..],
+            PaymentMatch::Found(PaymentClass::Cash),
+        ),
+        (
+            &["Gegeben BANKOMAT 12,34"],
+            PaymentMatch::Found(PaymentClass::DebitCard),
+        ),
+        (
+            &["NFC Bankomat"],
+            PaymentMatch::Found(PaymentClass::DebitCard),
+        ),
+        (
+            &["Kreditkarte VISA"],
+            PaymentMatch::Found(PaymentClass::CreditCard),
+        ),
+        (
+            &["MASTER CARD"],
+            PaymentMatch::Found(PaymentClass::CreditCard),
+        ),
+        (&["Debit Mastercard"], PaymentMatch::Ambiguous),
+        (&["Visa Debit"], PaymentMatch::Ambiguous),
+        (&["Barilla Spaghetti 1,99"], PaymentMatch::NotFound),
+    ] {
+        assert_eq!(payment(&at, rows), expected, "{rows:?}");
+    }
+}
+
+#[test]
+fn austrian_pack_finds_the_card_digits() {
+    let at = pack("at");
+
+    assert_eq!(
+        at.card_last4("Karte: ************4321").as_deref(),
+        Some("4321")
+    );
+    assert_eq!(
+        at.card_last4("PAN XXXXXXXXXXXX 4321").as_deref(),
+        Some("4321")
+    );
+}
+
+#[test]
+fn german_pack_recognizes_girocard() {
+    let de = pack("de");
+
+    for rows in [&["girocard"][..], &["EC-Karte"], &["Electronic Cash"]] {
+        assert_eq!(
+            payment(&de, rows),
+            PaymentMatch::Found(PaymentClass::DebitCard),
+            "{rows:?}"
+        );
+    }
+}
+
+#[test]
+fn german_pack_recognizes_total_labels() {
+    let de = pack("de");
+
+    assert!(is_total_label(&de, "Endsumme"));
+    assert!(is_total_label(&de, "Gesamtbetrag EUR"));
+    assert!(!is_total_label(&de, "Zwischensumme"));
+}

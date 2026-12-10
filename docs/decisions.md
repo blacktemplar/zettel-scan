@@ -78,3 +78,44 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   date or account. `PossibleDuplicate` comes with the backends (Phase 6).
 - **`VatAmount`** is `{ rate, gross }` (rate in percent), what the RKSV QR code gives; Phase 3
   may refine it.
+
+## 2026-12-10: Locale packs (Phase 2)
+
+- **The pack type lives in the core, the pack files in `zettel-scan-locales`.** The pipeline
+  (Phase 4) works with `LocalePack`, so `zettel_scan_core::locale` defines it; it deserializes from
+  any serde format through a private raw struct (`#[serde(try_from)]`), so an invalid pack cannot
+  exist and the core needs no TOML parser. `zettel-scan-locales` embeds `packs/*.toml` and parses
+  them with `toml` (new dependency there, with `thiserror`).
+- **Validation on load:** unknown keys rejected (`deny_unknown_fields`, also in `[payment]`), all
+  keys required; code two lowercase letters, currency three uppercase letters; at least one date
+  format and one total keyword; each date format must print a probe date-time and read its date
+  back with `jiff`'s strtime (so a format lacking the year or needing a time zone fails); card
+  patterns must compile and have a capture group.
+- **`PackError` has a hand-written `Display`** rather than `thiserror`, as `UnsupportedSchemaVersion`
+  does, so that the core gains no dependency.
+- **Normalizer** (`NormalizedText`): uppercase (so `ß` → `SS`); `Ä`/`AE`/`A` folded to `A` (likewise
+  `Ö`, `Ü`), so the umlaut, its spelling and an umlaut whose dots OCR lost all match; `0` → `O`,
+  `1`/`L` → `I` (`L` because uppercasing makes `l` one); anything not alphanumeric separates words.
+  The folding is used for matching only.
+- **Keywords match whole words** (a sequence of words for multi-word keywords), not substrings:
+  `BAR` must not match `BARILLA`. Consequence: compounds (`GESAMTSUMME`) are listed on their own;
+  `ZWISCHENSUMME` in `total_exclude` is then redundant but harmless. Letter-spaced labels
+  (`S U M M E`) don't match yet; to be handled if real receipts need it.
+- **Payment keywords:** card keywords win over cash keywords, since Austrian card receipts print
+  `GEGEBEN BANKOMAT` or `RÜCKGELD 0,00`; debit and credit together (`Debit Mastercard`,
+  `Visa Debit`) are `Ambiguous`, as the plan says (Phase 4 then prefers `card_last4_map`, else
+  `Unknown` + `AmbiguousPayment`). The result is `PaymentMatch { NotFound, Found(PaymentClass),
+  Ambiguous }`, so "found: unknown" cannot be expressed.
+- **Card patterns** run on the recognized text, not the normalized one (normalizing folds `0` and
+  `1`), case-insensitively; a match counts only if its first participating group is exactly four
+  ASCII digits.
+- **`DateFormat::parse_prefix`** reads a date at the start of a text and refuses one followed by a
+  digit (`%d.%m.%y` would read `10.12.2026` as `10.12.20`). Whether a format has a time is
+  decided by its hour, since `jiff` fills a missing time with midnight. Packs list formats with a
+  time first.
+- **Packs:** `at` as in the plan plus `GESAMTSUMME`, `UST`, `BARZAHLUNG`, `BANKOMATKARTE`, `VPAY`
+  and the date format with seconds; `de` with `GIROCARD`, `EC KARTE`, `EC CASH`,
+  `ELECTRONIC CASH`, `GESAMTBETRAG` and `ENDSUMME`. Both are starting points for real receipts to
+  refine.
+- **`ReceiptQrParser` / `QrReceiptData`** are in `zettel_scan_core::qr`, as in the plan; how the
+  pipeline is given the parsers (Phase 4's `LocaleSet`) is left to Phases 3 and 4.

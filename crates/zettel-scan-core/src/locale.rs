@@ -13,7 +13,7 @@ use serde::Deserialize;
 use crate::{
     amount::DecimalSeparator,
     normalize::{Keyword, NormalizedText},
-    receipt::PaymentMethod,
+    receipt::{CardLast4, PaymentMethod},
 };
 
 /// A country's currency, formats and receipt keywords. Deserializing validates it (see
@@ -104,12 +104,10 @@ impl LocalePack {
 
     /// The last four digits of the card printed in `text` (as recognized, not normalized), by the
     /// first card pattern whose first participating group captures exactly four ASCII digits.
-    pub fn card_last4(&self, text: &str) -> Option<String> {
+    pub fn card_last4(&self, text: &str) -> Option<CardLast4> {
         self.card_last4_patterns.iter().find_map(|pattern| {
             pattern.captures_iter(text).find_map(|captures| {
-                let digits = captures.iter().skip(1).flatten().next()?.as_str();
-                (digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_digit()))
-                    .then(|| digits.to_owned())
+                CardLast4::new(captures.iter().skip(1).flatten().next()?.as_str())
             })
         })
     }

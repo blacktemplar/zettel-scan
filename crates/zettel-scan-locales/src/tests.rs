@@ -125,11 +125,15 @@ fn austrian_pack_finds_the_card_digits() {
     let at = pack("at");
 
     assert_eq!(
-        at.card_last4("Karte: ************4321").as_deref(),
+        at.card_last4("Karte: ************4321")
+            .as_ref()
+            .map(|digits| digits.as_str()),
         Some("4321")
     );
     assert_eq!(
-        at.card_last4("PAN XXXXXXXXXXXX 4321").as_deref(),
+        at.card_last4("PAN XXXXXXXXXXXX 4321")
+            .as_ref()
+            .map(|digits| digits.as_str()),
         Some("4321")
     );
 }

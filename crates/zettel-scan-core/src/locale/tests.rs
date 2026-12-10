@@ -324,7 +324,11 @@ fn finds_the_last_four_card_digits() {
         "XXXXXXXXXXXX1234",
         "xxxx 1234",
     ] {
-        assert_eq!(pack.card_last4(text).as_deref(), Some("1234"), "{text:?}");
+        assert_eq!(
+            pack.card_last4(text).as_ref().map(|digits| digits.as_str()),
+            Some("1234"),
+            "{text:?}"
+        );
     }
 }
 
@@ -347,5 +351,10 @@ fn takes_the_first_participating_group() {
         .build()
         .unwrap();
 
-    assert_eq!(pack.card_last4("XXXX5678").as_deref(), Some("5678"));
+    assert_eq!(
+        pack.card_last4("XXXX5678")
+            .as_ref()
+            .map(|digits| digits.as_str()),
+        Some("5678")
+    );
 }

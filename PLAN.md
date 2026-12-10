@@ -5,7 +5,8 @@
 > Crates use the prefix `zettel-scan-*` (`zettel_scan_*` in code); **VERIFY** the names are free on crates.io before the first publish.
 
 > Plan for Claude Code. Work through the phases **in order**. Each phase ends with
-> acceptance criteria that must pass (`cargo test`, `cargo clippy -- -D warnings`) before moving on.
+> acceptance criteria that must pass, as must the pre-commit hooks, before moving on.
+> The conventions for working on the code are in `AGENTS.md`.
 > When something in this plan is marked **VERIFY**, check it against the official spec/docs
 > before relying on it, and note the outcome in `docs/decisions.md`.
 
@@ -63,7 +64,7 @@ automatically in their finance backend (first: Firefly III; also: a local JSON-L
 
 | Concern | Choice |
 |---|---|
-| Language | Rust (stable, edition 2021+) |
+| Language | Rust (stable, edition 2024; nightly only for rustfmt) |
 | App UI | Dioxus 0.7 (mobile, webview renderer) |
 | Money | `rust_decimal` (never floats) |
 | Dates | `jiff` (`civil::DateTime` for receipt-local times, `fmt::strtime` for parsing). Not `chrono`: unmaintained, see RUSTSEC-2026-0543 |
@@ -80,7 +81,13 @@ automatically in their finance backend (first: Firefly III; also: a local JSON-L
 ```
 zettel-scan/
 ├── Cargo.toml                  # workspace
+├── Cargo.lock                  # committed (`cargo audit` reads it)
+├── .pre-commit-config.yaml     # the checks, run by prek
+├── rustfmt.toml                # unstable options, so needs nightly rustfmt
+├── .devcontainer/              # see its README.md
+├── .github/workflows/ci.yml    # the hooks and cargo audit
 ├── PLAN.md
+├── AGENTS.md                   # conventions for agents; CLAUDE.md imports it
 ├── docs/
 │   ├── decisions.md            # ADR-style log of choices + VERIFY outcomes
 │   ├── ocr-json.md             # the OcrResult contract (versioned)
@@ -233,13 +240,18 @@ Methods a backend can't support return a flow that immediately yields an empty r
 ## 5. Phases
 
 ### Phase 0 — Workspace skeleton
-- Create the workspace, the crates above (empty libs), CI-ready `cargo fmt`, `clippy`, `test`.
+- Create the workspace and the crates above (empty libs). The dev container, `rustfmt.toml`, the
+  pre-commit hooks and CI (which runs them and `cargo audit`) exist already.
+- Root `Cargo.toml`: `resolver = "3"`; `[workspace.package]` with the metadata the crates share
+  (version, edition, license, repository); `[workspace.dependencies]` with every dependency's
+  version, which members use as `dep.workspace = true`, so that a bump is a single edit.
 - `zettel-scan-core` must compile with `#![forbid(unsafe_code)]` and have **no** dependencies on
   networking, async runtimes, or platform crates. Add a CI check (e.g. `cargo tree -p zettel-scan-core`
   must not contain `tokio`, `reqwest`, `hyper`).
 - `docs/decisions.md` with the principles from §1.
 
-**Done when:** `cargo test --workspace` passes on an empty workspace; the dependency-check script exists.
+**Done when:** `prek run --all-files` passes on the empty workspace; the dependency-check script
+exists and CI runs it.
 
 ### Phase 1 — Data types and row reconstruction
 - Implement §4.1/§4.2 types with serde.
@@ -498,21 +510,7 @@ parsed, and books a transaction with attachment. Save the produced JSON as a new
 Keep these possible by: never putting I/O in core, versioning `OcrResult`, keeping engine
 selection data-driven, and keeping `FieldSource` open-ended.
 
-## 7. Conventions for Claude Code
-
-- Run `cargo fmt`, `cargo clippy --workspace -- -D warnings`, `cargo test --workspace` before
-  finishing any phase.
-- No `unwrap()`/`expect()` in library code; use `thiserror` error enums.
-- Run `cargo deny check advisories` (or `cargo audit`) in CI; do not add crates with unmaintained or vulnerability advisories (e.g. no `chrono`).
-- Money is `Decimal` everywhere; parse with locale decimal separator; never `f64` for amounts.
-- Never commit real receipt photos or real RKSV signatures; fixtures with real data go in a
-  gitignored `fixtures/private/`. `eval` reads both.
-- Every bug found on a real receipt → add a fixture reproducing it first, then fix.
-- Record every **VERIFY** result and design change in `docs/decisions.md`.
-- Ask the user before: adding dependencies to `zettel-scan-core`, changing the `OcrResult` schema or the `LedgerBackend` trait,
-  or anything touching their real Firefly instance outside `--dry-run`.
-
-## 8. Open questions for the user
+## 7. Open questions for the user
 1. Firefly version in use (affects API fields)?
 2. Exact asset accounts for cash / debit / credit, and last-4 digits of cards (for the map)?
 3. Should v1 auto-book without review, or always show the review screen first?

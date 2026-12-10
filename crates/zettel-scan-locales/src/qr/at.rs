@@ -8,7 +8,7 @@ use zettel_scan_core::{
     receipt::VatAmount,
 };
 
-use super::exact_amount;
+use super::{exact_amount, is_base64};
 
 /// Parses the machine-readable code that Austrian cash registers print on receipts (RKSV), 13
 /// fields each after a `_`: `R1-AT<n>`, register id, receipt number, `YYYY-MM-DDThh:mm:ss`, five
@@ -142,14 +142,6 @@ fn parse_datetime(text: &str) -> Option<DateTime> {
         return None;
     }
     DateTime::strptime("%Y-%m-%dT%H:%M:%S", text).ok()
-}
-
-/// Non-empty and only of Base64 characters (either alphabet) and padding.
-fn is_base64(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'-' | b'='))
 }
 
 #[cfg(test)]

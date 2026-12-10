@@ -3,7 +3,7 @@
 A locale pack holds what is specific to one country's receipts: the currency, how amounts and dates
 are printed, and the words that label the total and name the payment method. Packs are data (TOML),
 so supporting a country needs no new parsing code. A country can also have its own receipt QR code
-parser (Austria: RKSV); that one is code.
+parser (Austria: RKSV, Germany: DSFinV-K); that one is code.
 
 The built-in packs are in `crates/zettel-scan-locales/packs/<code>.toml`.
 

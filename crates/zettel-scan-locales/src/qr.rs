@@ -1,16 +1,18 @@
 //! Parsers of the receipt QR codes of the built-in locales.
 
 mod at;
+mod de;
 
 use rust_decimal::Decimal;
 use zettel_scan_core::{amount::DecimalSeparator, qr::ReceiptQrParser};
 
-pub use self::at::RksvParser;
+pub use self::{at::RksvParser, de::DsfinvkParser};
 
 /// The QR code parser of the built-in locale `code`, if its receipts have a code we parse.
 pub fn parser(code: &str) -> Option<&'static (dyn ReceiptQrParser + Sync)> {
     match code {
         "at" => Some(&RksvParser),
+        "de" => Some(&DsfinvkParser),
         _ => None,
     }
 }
@@ -24,6 +26,14 @@ fn exact_amount(text: &str, separator: DecimalSeparator) -> Option<Decimal> {
         return None;
     }
     format!("{int}.{frac}").parse().ok()
+}
+
+/// Non-empty and only of Base64 characters (either alphabet) and padding.
+fn is_base64(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'-' | b'_' | b'='))
 }
 
 #[cfg(test)]
@@ -57,8 +67,9 @@ mod tests {
     }
 
     #[test]
-    fn parser_is_there_for_at_only() {
+    fn parser_is_there_for_at_and_de_only() {
         assert!(parser("at").is_some());
+        assert!(parser("de").is_some());
         assert!(parser("xx").is_none());
     }
 }

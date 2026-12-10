@@ -149,3 +149,18 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   Only the QR representation is parsed, not the OCR-code variant (Base32) or the URL variant.
 - **Storno detection is the `STO` marker only;** a cancellation's amounts are negative, so is
   `total`.
+- **VERIFY, German DSFinV-K code (Anhang I): it has amounts and the payment split, so `de` has
+  a parser** (`DsfinvkParser`). 12 fields separated by `;`: `V0`, register serial,
+  `Kassenbeleg-V1`, process data `<Vorgangstyp>^<gross 19 %>_<7 %>_<10.7 %>_<5.5 %>_<0 %>^<payments>`
+  (payments `<amount>:Bar|Unbar[:<currency>]`, joined by `_`; amounts with a dot and two
+  decimals), transaction number, signature counter, start and end time (ISO 8601 in UTC,
+  `2019-07-10T18:41:04.000Z`, whatever the log time format field says), signature algorithm, log
+  time format, signature, public key. DSFinV-K 3.0 (optional from 2028) brings a new version; to
+  be added then.
+- **German parser choices:** the receipt's date-time is the end time, converted to German time by
+  the EU summer time rule as a POSIX TZ string (`CET-1CEST,M3.5.0,M10.5.0/3`), so `jiff` needs no
+  time zone database. `Vorgangstyp` `Beleg` is a sale, `AVTraining` training, `AVBelegstorno` a
+  cancellation; the others (transfers, orders, aborted receipts, invoices, ..) are not purchases
+  paid at the till and give `None`. The process type ignores case (some registers print
+  `KassenBeleg-V1`). The 19 % and 7 % slots get no rate from 2020-07-01 to 2020-12-31, when they
+  held 16 % and 5 % (not verified which slot each went to).

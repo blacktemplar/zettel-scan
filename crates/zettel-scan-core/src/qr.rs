@@ -45,7 +45,7 @@ pub struct QrPayment {
     pub method: QrPaymentMethod,
     /// In `currency`.
     pub amount: Decimal,
-    /// ISO 4217 code; `None` for the receipt's own currency.
+    /// ISO 4217 code as the QR code names it; `None` if it names none: the receipt's currency.
     pub currency: Option<String>,
 }
 

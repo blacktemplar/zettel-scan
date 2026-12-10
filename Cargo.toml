@@ -11,11 +11,15 @@ repository = "https://github.com/blacktemplar/zettel-scan"
 [workspace.dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
+# Only the formats phone cameras and screenshots give.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 insta = { version = "1.49.0", features = ["json"] }
 # Only civil (time-zone-less) types are needed; the default features would read the system's time
 # zone database, which is I/O.
 jiff = { version = "1.1.1", default-features = false, features = ["serde", "std"] }
+qrcode = { version = "0.15.0", default-features = false, features = ["image"] }
 regex = "1.13.2"
+rqrr = { version = "0.11.0", default-features = false, features = ["img"] }
 rust_decimal = "1.43.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

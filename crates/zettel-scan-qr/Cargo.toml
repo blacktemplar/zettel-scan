@@ -7,3 +7,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+image.workspace = true
+rqrr.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+qrcode.workspace = true

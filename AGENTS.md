@@ -38,6 +38,7 @@ The hooks are `cargo-fmt`, `cargo-clippy` (`-D warnings`), `cargo-test`, `cargo-
 
 - The user prefers invariants enforced by types/the compiler over runtime checks.
 - Doc comments follow KISS: what a public item does and everything a caller needs (contract, panics, errors, ordering), nothing more. No history or rejected alternatives (those go in `docs/decisions.md`); reasoning a *maintainer* needs goes in a plain `//` comment.
-- No `unwrap()`/`expect()` in library code; use `thiserror` error enums.
+- No `unwrap()`/`expect()` in library code; use `thiserror` error enums. One exception: `expect()` on
+  compiling a regex from a literal pattern (e.g. in a `LazyLock`), if a test runs that regex.
 - Money is `Decimal` everywhere; parse with the locale's decimal separator; never `f64` for amounts.
 - Don't add crates with unmaintained or vulnerability advisories (e.g. no `chrono`).

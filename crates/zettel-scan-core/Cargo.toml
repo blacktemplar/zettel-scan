@@ -7,3 +7,10 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+jiff.workspace = true
+regex.workspace = true
+rust_decimal.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

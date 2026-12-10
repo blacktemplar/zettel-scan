@@ -1,3 +1,11 @@
 //! Pure receipt-parsing and booking logic of zettel-scan: no I/O, no platform dependencies.
 
 #![forbid(unsafe_code)]
+
+pub mod amount;
+pub mod ocr;
+pub mod receipt;
+pub mod rows;
+
+#[cfg(test)]
+mod test_support;

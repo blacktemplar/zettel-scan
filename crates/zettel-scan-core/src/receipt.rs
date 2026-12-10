@@ -1,0 +1,193 @@
+//! The pipeline's input ([`ReceiptInput`]) and output ([`ParsedReceipt`]).
+
+use jiff::civil::DateTime;
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+
+use crate::ocr::OcrResult;
+
+/// Everything captured of one receipt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReceiptInput {
+    pub ocr: OcrResult,
+    /// Raw decoded QR code payloads, possibly none.
+    pub qr_payloads: Vec<String>,
+    /// When the photo was taken (receipt-local time); only a fallback for the receipt's date.
+    pub captured_at: Option<DateTime>,
+}
+
+/// What the pipeline extracted from a receipt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParsedReceipt {
+    pub merchant: Field<String>,
+    pub date: Field<DateTime>,
+    pub total: Field<Decimal>,
+    /// ISO 4217 code, from the locale pack.
+    pub currency: String,
+    pub payment: Field<PaymentMethod>,
+    /// The last four digits of the card paid with, if printed.
+    pub card_last4: Option<String>,
+    pub line_items: Vec<LineItem>,
+    /// Per VAT rate, from the QR code when there is one.
+    pub vat_breakdown: Vec<VatAmount>,
+    pub category: Field<String>,
+    pub description: String,
+    /// Why the receipt needs the user's review; empty if it is safe to book automatically.
+    pub review_reasons: Vec<ReviewReason>,
+}
+
+/// An extracted value with where it came from and how sure the pipeline is of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Field<T> {
+    /// `None` if no source yielded a value.
+    pub value: Option<T>,
+    pub source: FieldSource,
+    /// In `0.0..=1.0`.
+    pub confidence: f32,
+}
+
+/// Where a [`Field`]'s value came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldSource {
+    QrCode,
+    Rule,
+    Ocr,
+    Classifier,
+    MerchantMap,
+    UserInput,
+    /// An enricher, by its id.
+    Enricher(String),
+}
+
+/// How a receipt was paid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaymentMethod {
+    Cash,
+    DebitCard,
+    CreditCard,
+    Unknown,
+}
+
+/// One item line of a receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineItem {
+    /// The row's text as recognized, without its amount.
+    pub text: String,
+    pub amount: Option<Decimal>,
+}
+
+/// The gross amount paid at one VAT rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VatAmount {
+    /// In percent, e.g. `20` for 20 %.
+    pub rate: Decimal,
+    /// Including VAT.
+    pub gross: Decimal,
+}
+
+/// Why a parsed receipt needs the user's review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewReason {
+    /// No total was found.
+    MissingTotal,
+    /// The total comes from OCR alone and its row was recognized with low confidence.
+    LowConfidenceTotal,
+    /// The QR code's total differs from the printed one; the QR code's is used.
+    TotalMismatch { qr: Decimal, ocr: Decimal },
+    /// No date was found, not even the photo's.
+    MissingDate,
+    /// The date is the photo's, none was found on the receipt.
+    DateFromPhoto,
+    /// The date found is in the future or more than a year old.
+    ImplausibleDate,
+    /// No payment method was recognized.
+    UnknownPayment,
+    /// Keywords of more than one payment method were found.
+    AmbiguousPayment,
+    /// The merchant is a guess from the receipt's text, not from the merchant map.
+    MerchantGuess,
+    /// No category was found.
+    NoCategory,
+}
+
+impl ReviewReason {
+    /// Whether the receipt must not be booked without review: a safety-critical field (total,
+    /// date, account) is uncertain. The other reasons are informational.
+    pub fn is_blocking(&self) -> bool {
+        match self {
+            ReviewReason::MissingTotal
+            | ReviewReason::LowConfidenceTotal
+            | ReviewReason::MissingDate
+            | ReviewReason::DateFromPhoto
+            | ReviewReason::ImplausibleDate
+            | ReviewReason::UnknownPayment
+            | ReviewReason::AmbiguousPayment => true,
+            ReviewReason::TotalMismatch { .. }
+            | ReviewReason::MerchantGuess
+            | ReviewReason::NoCategory => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn amounts_serialize_as_strings() {
+        let vat = VatAmount {
+            rate: Decimal::from(20),
+            gross: Decimal::from_str("12.34").unwrap(),
+        };
+
+        assert_eq!(
+            serde_json::to_value(vat).unwrap(),
+            json!({ "rate": "20", "gross": "12.34" })
+        );
+    }
+
+    #[test]
+    fn field_round_trips_through_json() {
+        let field = Field {
+            value: Some(PaymentMethod::DebitCard),
+            source: FieldSource::Enricher("llm".to_owned()),
+            confidence: 0.5,
+        };
+
+        let json = serde_json::to_value(&field).unwrap();
+
+        assert_eq!(
+            json,
+            json!({ "value": "debit_card", "source": { "enricher": "llm" }, "confidence": 0.5 })
+        );
+        assert_eq!(
+            serde_json::from_value::<Field<PaymentMethod>>(json).unwrap(),
+            field
+        );
+    }
+
+    #[test]
+    fn dates_serialize_as_iso_8601() {
+        let input = json!({
+            "ocr": { "schema_version": 1, "engine": "mlkit", "image_width": 1,
+                     "image_height": 1, "fragments": [] },
+            "qr_payloads": [],
+            "captured_at": "2026-12-10T14:30:00",
+        });
+
+        let parsed: ReceiptInput = serde_json::from_value(input.clone()).unwrap();
+
+        assert_eq!(
+            parsed.captured_at,
+            Some(jiff::civil::date(2026, 12, 10).at(14, 30, 0, 0))
+        );
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), input);
+    }
+}

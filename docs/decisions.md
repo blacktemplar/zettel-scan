@@ -41,3 +41,40 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   `socket2`) or a platform binding (`jni`, `ndk`, `objc2`, `dioxus`). `--target all` so a
   dependency gated on Android or iOS cannot slip through on a Linux CI runner. The hook runs when
   a `Cargo.toml` or `Cargo.lock` changes.
+
+## 2026-12-10: Data types and row reconstruction (Phase 1)
+
+- **Core dependencies:** `serde`, `rust_decimal`, `jiff`, `regex` (approved by the user);
+  `serde_json` only as a dev-dependency. `jiff` without its default features: those read the
+  system's time zone database (I/O), and receipts need only civil (time-zone-less) date-times.
+- **The trailing amount is a regex,** compiled once per decimal separator in a `LazyLock` with
+  `expect()`: the user allowed `expect()` on regexes from literal patterns that a test runs (now
+  in `AGENTS.md`), since handling an error that cannot happen would only burden callers.
+- **Amounts in JSON are strings** (`"12.34"`, `rust_decimal`'s serde default), never floats.
+- **`OcrResult::schema_version` is a type** (`SchemaVersion`) that only deserializes from a
+  version the crate knows, so an unknown version is rejected while parsing, not later.
+- **Trailing amounts:** 1–5 digits, the locale's separator, 2 digits, preceded by whitespace or
+  the line start. Beyond the plan's pattern: a minus after the amount (`0,50-`, discounts) and a
+  tax class marker after it (`1,49 A`, `2,99 *`, common on Austrian receipts) are accepted. A
+  thousands separator makes it no amount (`1.234,56` → none rather than `234,56`).
+- **Row grouping corrects skew first.** Comparing raw vertical overlap fails on a tilted photo:
+  across a receipt's width, a 1° tilt moves the price about half a line against its item, so it
+  overlaps the next row's item about as much as its own. `rows::rebuild` therefore tries skews
+  (vertical drift up to 1.5 median fragment heights across the image's width) and keeps the one
+  under which the fragments' centers line up best, preferring the smaller skew on a tie (a
+  perfectly periodic two-column layout lines up equally well shifted by one row). Then, sorted
+  by deskewed center, a fragment joins the row above if their deskewed vertical extents overlap
+  by at least half the smaller of its height and the median fragment height; so a bold, taller
+  amount on the same baseline still joins its label.
+- **Spacing:** the gap between fragments becomes as many spaces as characters of the row's
+  average character width fit in it (at least one), so printed columns stay visible.
+- **Row tests build `OcrResult`s with a builder** (`test_support`) rather than hand-written JSON
+  as the plan says: `AGENTS.md` prefers builders, and the positions read better. The JSON format
+  is tested by the deserialization tests and the synthetic fixture
+  `fixtures/ocr/grocery-skewed.synthetic.json` (engine `synthetic`), which `zettel-scan-cli rows`
+  reads.
+- **`ReviewReason`** has the variants Phase 4 names, plus `MissingTotal`, `MissingDate` and
+  `ImplausibleDate` (future or more than a year old); `is_blocking()` marks those about total,
+  date or account. `PossibleDuplicate` comes with the backends (Phase 6).
+- **`VatAmount`** is `{ rate, gross }` (rate in percent), what the RKSV QR code gives; Phase 3
+  may refine it.

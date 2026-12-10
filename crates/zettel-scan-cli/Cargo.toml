@@ -8,3 +8,8 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+anyhow.workspace = true
+clap.workspace = true
+rust_decimal.workspace = true
+serde_json.workspace = true
+zettel-scan-core.workspace = true

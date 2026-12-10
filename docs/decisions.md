@@ -164,3 +164,12 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   paid at the till and give `None`. The process type ignores case (some registers print
   `KassenBeleg-V1`). The 19 % and 7 % slots get no rate from 2020-07-01 to 2020-12-31, when they
   held 16 % and 5 % (not verified which slot each went to).
+## 2026-12-10: Desktop OCR with `ocrs` (plan change)
+
+- **Phase 7 gets a desktop OCR engine:** a new crate `zettel-scan-ocrs` wraps `ocrs` (pure Rust)
+  into an `OcrResult`, and the CLI gains `ocr <image>` and `scan <image>` (photo → parsed receipt,
+  optionally booked). Before, only ML Kit and Apple Vision were planned, so nothing could read a
+  photo before Phase 9 and the CLI only took saved OCR JSON. Now the whole flow runs on a desktop,
+  and fixtures can come from photos without a phone. The Phase 8 desktop build can use it too.
+- **German accuracy is not a criterion** (it was the plan's VERIFY for `ocrs`): it is a
+  development engine, and its recognition errors give the parser useful edge cases.

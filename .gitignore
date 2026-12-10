@@ -1,3 +1,5 @@
 /target
 # written by the dev container's initialize.sh
 /.devcontainer/.env
+# real receipts, see fixtures/README.md
+/fixtures/private/

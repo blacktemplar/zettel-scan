@@ -1,0 +1,54 @@
+---
+source: crates/zettel-scan-locales/tests/golden.rs
+expression: parsed
+---
+{
+  "merchant": {
+    "value": "Drogerie Muster",
+    "source": "merchant_map",
+    "confidence": 1.0
+  },
+  "date": {
+    "value": "2026-11-28T09:41:00",
+    "source": "ocr",
+    "confidence": 0.93
+  },
+  "total": {
+    "value": "12.64",
+    "source": "ocr",
+    "confidence": 0.95
+  },
+  "currency": "EUR",
+  "payment": {
+    "value": "credit_card",
+    "source": "rule",
+    "confidence": 1.0
+  },
+  "card_last4": "5678",
+  "line_items": [
+    {
+      "text": "ZAHNPASTA SENSITIV",
+      "amount": "3.45"
+    },
+    {
+      "text": "DUSCHGEL MEERESBRISE",
+      "amount": "2.95"
+    },
+    {
+      "text": "TASCHENTUECHER 10X10",
+      "amount": "1.99"
+    },
+    {
+      "text": "SHAMPOO REPAIR 300ML",
+      "amount": "4.25"
+    }
+  ],
+  "vat_breakdown": [],
+  "category": {
+    "value": "Drugstore",
+    "source": "merchant_map",
+    "confidence": 1.0
+  },
+  "description": "Drogerie Muster: Shampoo Repair, Zahnpasta Sensitiv, Duschgel Meeresbrise",
+  "review_reasons": []
+}

@@ -1,0 +1,38 @@
+# Fixtures
+
+Receipts to test the pipeline on. Never commit a real receipt's photo or a real RKSV signature:
+fixtures from real receipts go in `private/` (gitignored, same layout), which the golden tests skip
+(their snapshots would be committed) and `zettel-scan-cli eval` reads.
+
+- `ocr/<name>.<engine>.json`: an engine's `OcrResult` of receipt `<name>` (see `docs/ocr-json.md`);
+  `synthetic` ones are made by hand.
+- `expected/<name>.expected.json`: what the pipeline gets besides the OCR result, and the fields
+  it must find:
+
+  ```json
+  {
+    "input": {
+      "config": { "locale_packs": ["at"], "card_last4_map": {}, "merchant_map": [] },
+      "today": "2026-12-10",
+      "qr_payloads": [],
+      "captured_at": "2026-12-09T07:48:03"
+    },
+    "expected": {
+      "merchant": "Bäckerei Kornfeld",
+      "date": "2026-12-09T07:48:03",
+      "total": "6.90",
+      "payment": "cash"
+    }
+  }
+  ```
+
+  `config` is a `Config` (`card_last4_map` and `merchant_map` may be left out); `today` is the date
+  the receipt is parsed on, so that the result does not depend on when the tests run;
+  `captured_at` may be `null`. `merchant`, `date` and `total` are `null` where the receipt has
+  none; `payment` is `cash`, `debit_card`, `credit_card` or `unknown`.
+
+The golden test (`crates/zettel-scan-locales/tests/golden.rs`) parses every receipt with an
+`expected` file from each of its OCR results, checks the expected fields, and compares the whole
+`ParsedReceipt` with its snapshot in `crates/zettel-scan-locales/tests/snapshots/`. After a
+deliberate change, review the new snapshots and accept them (`cargo insta review`, or rerun with
+`INSTA_UPDATE=always`).

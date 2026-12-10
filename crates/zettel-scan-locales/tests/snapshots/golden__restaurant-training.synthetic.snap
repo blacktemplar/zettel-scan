@@ -1,0 +1,63 @@
+---
+source: crates/zettel-scan-locales/tests/golden.rs
+expression: parsed
+---
+{
+  "merchant": {
+    "value": "Gasthaus Zum Beispiel",
+    "source": "ocr",
+    "confidence": 0.5
+  },
+  "date": {
+    "value": "2026-12-08T20:14:00",
+    "source": "qr_code",
+    "confidence": 1.0
+  },
+  "total": {
+    "value": "18.20",
+    "source": "qr_code",
+    "confidence": 1.0
+  },
+  "currency": "EUR",
+  "payment": {
+    "value": "cash",
+    "source": "rule",
+    "confidence": 0.8
+  },
+  "card_last4": null,
+  "line_items": [
+    {
+      "text": "1 Wiener Schnitzel",
+      "amount": "9.80"
+    },
+    {
+      "text": "1 Bier 0,5l",
+      "amount": "4.20"
+    },
+    {
+      "text": "1 Bier 0,5l",
+      "amount": "4.20"
+    }
+  ],
+  "vat_breakdown": [
+    {
+      "rate": "20",
+      "gross": "8.40"
+    },
+    {
+      "rate": "10",
+      "gross": "9.80"
+    }
+  ],
+  "category": {
+    "value": null,
+    "source": "classifier",
+    "confidence": 0.0
+  },
+  "description": "Gasthaus Zum Beispiel: Wiener Schnitzel, Bier",
+  "review_reasons": [
+    "training_receipt",
+    "merchant_guess",
+    "no_category"
+  ]
+}

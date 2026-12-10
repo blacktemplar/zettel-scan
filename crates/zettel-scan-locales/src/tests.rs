@@ -204,3 +204,21 @@ fn packs_exclude_deposit_rows_from_items() {
         );
     }
 }
+
+#[test]
+fn builtin_set_has_the_locales_in_order_with_their_qr_parsers() {
+    let set = builtin_set(&["de", "at"]).unwrap();
+
+    let codes: Vec<_> = set.iter().map(|locale| locale.pack().code()).collect();
+    assert_eq!(codes, ["de", "at"]);
+    assert!(set.iter().all(|locale| locale.qr_parser().is_some()));
+}
+
+#[test]
+fn builtin_set_needs_known_codes() {
+    assert!(matches!(
+        builtin_set(&[] as &[&str]),
+        Err(LoadError::NoLocales)
+    ));
+    assert!(matches!(builtin_set(&["at", "xx"]), Err(LoadError::Unknown(code)) if code == "xx"));
+}

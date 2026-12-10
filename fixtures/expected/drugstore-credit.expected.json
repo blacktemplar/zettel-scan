@@ -1,0 +1,34 @@
+{
+  "input": {
+    "config": {
+      "locale_packs": [
+        "at"
+      ],
+      "card_last4_map": {
+        "5678": {
+          "kind": "credit",
+          "account": {
+            "id": "2",
+            "name": "Kreditkarte"
+          }
+        }
+      },
+      "merchant_map": [
+        {
+          "pattern": "^drogerie muster",
+          "merchant": "Drogerie Muster",
+          "category": "Drugstore"
+        }
+      ]
+    },
+    "today": "2026-12-10",
+    "qr_payloads": [],
+    "captured_at": null
+  },
+  "expected": {
+    "merchant": "Drogerie Muster",
+    "date": "2026-11-28T09:41:00",
+    "total": "12.64",
+    "payment": "credit_card"
+  }
+}

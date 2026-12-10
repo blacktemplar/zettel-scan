@@ -1,0 +1,57 @@
+---
+source: crates/zettel-scan-locales/tests/golden.rs
+expression: parsed
+---
+{
+  "merchant": {
+    "value": "Greißlerei Muster",
+    "source": "ocr",
+    "confidence": 0.5
+  },
+  "date": {
+    "value": "2026-12-10T14:32:00",
+    "source": "ocr",
+    "confidence": 0.87
+  },
+  "total": {
+    "value": "6.26",
+    "source": "ocr",
+    "confidence": 0.95
+  },
+  "currency": "EUR",
+  "payment": {
+    "value": "cash",
+    "source": "rule",
+    "confidence": 0.8
+  },
+  "card_last4": null,
+  "line_items": [
+    {
+      "text": "Vollmilch 3,5%",
+      "amount": "1.49"
+    },
+    {
+      "text": "Bauernbrot",
+      "amount": "3.29"
+    },
+    {
+      "text": "Joghurt Natur",
+      "amount": "1.78"
+    },
+    {
+      "text": "Rabatt",
+      "amount": "-0.30"
+    }
+  ],
+  "vat_breakdown": [],
+  "category": {
+    "value": null,
+    "source": "classifier",
+    "confidence": 0.0
+  },
+  "description": "Greißlerei Muster: Bauernbrot, Joghurt Natur, Vollmilch",
+  "review_reasons": [
+    "merchant_guess",
+    "no_category"
+  ]
+}

@@ -1,0 +1,47 @@
+---
+source: crates/zettel-scan-locales/tests/golden.rs
+expression: parsed
+---
+{
+  "merchant": {
+    "value": "ELEKTRO PUNKT",
+    "source": "ocr",
+    "confidence": 0.5
+  },
+  "date": {
+    "value": "2026-11-15T13:05:00",
+    "source": "ocr",
+    "confidence": 0.93
+  },
+  "total": {
+    "value": "32.98",
+    "source": "ocr",
+    "confidence": 0.62
+  },
+  "currency": "EUR",
+  "payment": {
+    "value": "unknown",
+    "source": "rule",
+    "confidence": 0.0
+  },
+  "card_last4": "4444",
+  "line_items": [
+    {
+      "text": "USB-C KABEL 2M",
+      "amount": "12.99"
+    }
+  ],
+  "vat_breakdown": [],
+  "category": {
+    "value": null,
+    "source": "classifier",
+    "confidence": 0.0
+  },
+  "description": "ELEKTRO PUNKT: Usb-c Kabel",
+  "review_reasons": [
+    "low_confidence_total",
+    "ambiguous_payment",
+    "merchant_guess",
+    "no_category"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "input": {
+    "config": {
+      "locale_packs": [
+        "at",
+        "de"
+      ]
+    },
+    "today": "2026-12-10",
+    "qr_payloads": [
+      "V0;955002-00;Kassenbeleg-V1;Beleg^8.47_3.27_0.00_0.00_0.00^11.74:Unbar;4711;112;2026-12-05T15:20:01.000Z;2026-12-05T15:21:09.000Z;ecdsa-plain-SHA256;unixTime;c2lnbmF0dXJl;cHVibGljLWtleQ=="
+    ],
+    "captured_at": null
+  },
+  "expected": {
+    "merchant": "Frischmarkt Beispiel",
+    "date": "2026-12-05T16:21:09",
+    "total": "11.74",
+    "payment": "debit_card"
+  }
+}

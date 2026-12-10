@@ -3,7 +3,7 @@
 //! The built-in packs are TOML files in `packs/`, compiled into the crate; their format is
 //! documented in `docs/locale-packs.md`.
 
-use zettel_scan_core::locale::LocalePack;
+use zettel_scan_core::locale::{Locale, LocalePack, LocaleSet};
 
 pub mod qr;
 
@@ -25,6 +25,24 @@ pub fn builtin(code: &str) -> Result<LocalePack, LoadError> {
     parse(toml)
 }
 
+/// The built-in locales of `codes`, with their QR parsers, in the order given.
+///
+/// # Errors
+///
+/// [`LoadError::NoLocales`] if `codes` is empty; [`LoadError::Unknown`] if a code has no built-in
+/// pack.
+pub fn builtin_set(codes: &[impl AsRef<str>]) -> Result<LocaleSet, LoadError> {
+    let locales = codes
+        .iter()
+        .map(|code| {
+            let code = code.as_ref();
+            let qr = qr::parser(code).map(|parser| Box::new(parser) as _);
+            Ok(Locale::new(builtin(code)?, qr))
+        })
+        .collect::<Result<_, LoadError>>()?;
+    LocaleSet::new(locales).ok_or(LoadError::NoLocales)
+}
+
 /// The pack in `toml`, e.g. one the user supplies.
 ///
 /// # Errors
@@ -39,6 +57,8 @@ pub fn parse(toml: &str) -> Result<LocalePack, LoadError> {
 pub enum LoadError {
     #[error("there is no built-in locale pack {0:?}")]
     Unknown(String),
+    #[error("no locale pack is given")]
+    NoLocales,
     #[error("invalid locale pack: {0}")]
     Invalid(#[from] toml::de::Error),
 }

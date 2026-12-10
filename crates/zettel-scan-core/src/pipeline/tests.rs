@@ -420,6 +420,28 @@ fn ends_the_items_at_the_total_of_the_qr_code() {
 }
 
 #[test]
+fn takes_the_amount_beside_a_total_label_without_one() {
+    for lines in [
+        &["Milch 1,49", "Brot 2,99", "4,48", "SUMME:", "BAR 5,00"][..],
+        &["Milch 1,49", "Brot 2,99", "SUMME:", "4,48", "BAR 5,00"],
+    ] {
+        let receipt = Parse::new().run(ReceiptBuilder::new().lines(lines));
+
+        assert_eq!(receipt.total.value, Some(amount("4.48")), "{lines:?}");
+        let texts: Vec<_> = receipt.line_items.iter().map(|item| &item.text).collect();
+        assert_eq!(texts, ["Milch", "Brot"], "{lines:?}");
+    }
+}
+
+#[test]
+fn takes_no_amount_of_a_labeled_row_beside_a_total_label() {
+    let receipt =
+        Parse::new().run(ReceiptBuilder::new().lines(&["Milch 1,49", "SUMME:", "BAR 5,00"]));
+
+    assert_eq!(receipt.total.value, None);
+}
+
+#[test]
 fn skips_excluded_total_rows() {
     let receipt = Parse::new()
         .pack(|pack| pack.set("total_exclude", json!(["MWST"])))

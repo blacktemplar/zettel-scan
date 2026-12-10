@@ -315,18 +315,43 @@ impl<'a> Receipt<'a> {
             .cloned()
     }
 
-    /// The rows with a total label and a positive amount, top to bottom.
+    /// The rows with a total label and a positive amount, top to bottom. A label without an
+    /// amount takes that of the row directly above it, else below it, if that row has nothing
+    /// else (as receipts print a large total half a line above its label); the total's row is
+    /// then the upper of the two.
     fn total_rows(&self) -> impl Iterator<Item = OcrTotal> + '_ {
         self.rows.iter().enumerate().filter_map(|(row, text)| {
-            let found = text.trailing_amount()?;
-            let is_total = found.amount > Decimal::ZERO
-                && self.pack.is_total_label(&NormalizedText::new(found.label));
+            let (amount_row, amount, label) = match text.trailing_amount() {
+                Some(found) => (row, found.amount, found.label),
+                None => {
+                    let (amount_row, amount) = self.lone_amount_beside(row)?;
+                    (amount_row, amount, text.text())
+                }
+            };
+            let is_total =
+                amount > Decimal::ZERO && self.pack.is_total_label(&NormalizedText::new(label));
+            let confidences = [
+                text.min_confidence(),
+                self.rows[amount_row].min_confidence(),
+            ];
             is_total.then_some(OcrTotal {
-                row,
-                amount: found.amount,
-                confidence: text.min_confidence(),
+                row: row.min(amount_row),
+                amount,
+                confidence: confidences.into_iter().flatten().reduce(f32::min),
             })
         })
+    }
+
+    /// The amount of the row directly above `row`, else below it, if that row has nothing else;
+    /// with that row.
+    fn lone_amount_beside(&self, row: usize) -> Option<(usize, Decimal)> {
+        [row.checked_sub(1), Some(row + 1)]
+            .into_iter()
+            .flatten()
+            .find_map(|beside| {
+                let found = self.rows.get(beside)?.trailing_amount()?;
+                found.label.is_empty().then_some((beside, found.amount))
+            })
     }
 
     /// The rows with an amount above the total's row (none without one), except those labeled

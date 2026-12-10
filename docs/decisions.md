@@ -428,3 +428,6 @@ Found with `eval` on 16 receipt photos, read by ocrs and PaddleOCR:
 - **A date may be followed by its time without a space** (`27.02.202613:49`, OCR losing the
   space): a digit after a date still rejects it unless a time starts there, so `%d.%m.%y` still
   does not read `10.12.2026` as `10.12.20`.
+- **A total label without an amount takes the amount-only row directly above it, else below.**
+  Spar prints the total large, half a line above `SUMME:`, so the two become rows of their own.
+  The total's row, where the items end, is the upper of the two.

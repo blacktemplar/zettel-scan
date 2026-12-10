@@ -289,3 +289,14 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   loses `--decimal-separator`.
 - The synthetic fixture `electronics-ambiguous-card` misread an amount as `19.99` so that the items
   would not add up; that is now a valid amount, so the misread became `1999`.
+
+## 2026-12-10: Receipts from photos as a phase of their own (plan change)
+
+- **New Phase 5, before merchant rules:** desktop OCR (`zettel-scan-ocrs`), QR decoding
+  (`zettel-scan-qr`) and the CLI's `ocr`, `qr`, `parse` and `scan` (without booking) move out of
+  the CLI phase, so that the extraction is checked on real receipts, and fixtures made of them,
+  before more is built on top. Booking from the CLI and `eval` stay in the CLI phase.
+- **Phases from 5 on are renumbered by one:** merchant rules 6, backends 7, CLI 8, app shell 9,
+  Android 10, iOS 11, hardening 12. Earlier entries here keep the numbers of their time.
+- The optional `training_examples()` import flow in the Firefly backend is dropped; it pointed to
+  the classifier phase, which no longer has it.

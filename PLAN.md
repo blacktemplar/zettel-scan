@@ -57,7 +57,7 @@ automatically in their finance backend (first: Firefly III; also: a local JSON-L
 ### Non-goals for v1 (but design must keep them possible)
 - Server-side OCR (`RemoteOcr` engine) and background jobs
 - LLM enrichment (category/description/splits)
-- A trained classifier for categories (see Phase 5)
+- A trained classifier for categories (see Phase 6)
 - Web/WASM build
 - Split transactions per item category
 
@@ -173,7 +173,7 @@ pub struct Config {
     pub locale_packs: Vec<String>,                 // e.g. ["at", "de"]
     pub accounts: AccountMapping,                  // PaymentMethod -> AccountRef
     pub card_last4_map: HashMap<String, AccountRef>, // "1234" -> account (overrides method)
-    pub merchant_map: Vec<MerchantRule>,           // key -> merchant name, category (see Phase 5)
+    pub merchant_map: Vec<MerchantRule>,           // key -> merchant name, category (see Phase 6)
     pub auto_book: bool,                           // false => always show review screen
     pub tag: String,                               // default "receipt-auto" (ignored if unsupported)
 }
@@ -338,7 +338,28 @@ Order of precedence per field:
 parsed fields match (use `insta` snapshots for full output). Start with ≥ 5 hand-made fixtures;
 the user will add real ones.
 
-### Phase 5 — Merchant rules learned from the review screen
+### Phase 5 — Receipts from photos on the desktop (`zettel-scan-ocrs`, `zettel-scan-qr`, CLI)
+Reads a photo on a desktop, without a phone: to check the extraction on real receipts and to make
+fixtures of them before more is built on top.
+- `zettel-scan-ocrs`: OCR of an image with `ocrs` into an `OcrResult` (engine `"ocrs"`). Maps
+  ocrs's text lines/words and their boxes to `OcrFragment`s (**VERIFY** what granularity and
+  confidence ocrs gives). The model files are not committed: the CLI takes their directory
+  (`--models`, default a cache dir) and `scripts/fetch-ocrs-models.sh` downloads them (its host
+  must be in the dev container's proxy allow-list). Poor German accuracy is acceptable: it is a
+  development engine.
+- `zettel-scan-qr`: decodes the QR codes of an image with `rqrr` into their payloads.
+- `zettel-scan-cli ocr <image>` → prints the `OcrResult` JSON (to save as
+  `fixtures/ocr/<name>.ocrs.json`).
+- `zettel-scan-cli qr <image>` → prints the decoded QR payloads.
+- `zettel-scan-cli parse <ocr.json> [--qr <payload>] [--config cfg.toml]` → prints `ParsedReceipt`.
+- `zettel-scan-cli scan <image> [--config cfg.toml]` → OCR + QR decoding of the image, then parse;
+  prints `ParsedReceipt`.
+
+**Done when:** `scan` on a photo of a receipt prints a `ParsedReceipt`. Tests: the mapping of
+ocrs's output to `OcrFragment`s (without models, so the hooks and CI need no download), and
+`zettel-scan-qr` decoding a generated QR code.
+
+### Phase 6 — Merchant rules learned from the review screen
 Categories come from merchant rules, not from a classifier: most receipts are categorized by their
 merchant alone (Billa → groceries), and a user who rarely corrects a category gives a classifier
 too little to learn from. Each new merchant costs the user one choice; every later receipt of it
@@ -366,7 +387,7 @@ receipt of the same chain; one learned from a receipt without matches the same m
 with other spacing; updating a matched rule changes it instead of adding one; a golden fixture
 matches its rule by VAT id.
 
-### Phase 6 — Booking backends (sans-IO): trait, JSON-Lines, Firefly
+### Phase 7 — Booking backends (sans-IO): trait, JSON-Lines, Firefly
 Implement §4.4. Order matters: **trait + JSON-Lines first, Firefly second**, so the interface is
 shaped by the simple case and Firefly cannot leak into it.
 
@@ -405,7 +426,6 @@ shaped by the simple case and Firefly cannot leak into it.
     retries only the attachment.
 - `list_accounts` (asset accounts), `list_categories`, `find_duplicates` (search same date +
   amount + merchant → review reason `PossibleDuplicate`), `update` (`PUT /api/v1/transactions/{id}`).
-- Optional `training_examples()` import flow (see Phase 5).
 - Capabilities: everything `true`, categories = `Fixed`, accounts = `FromBackend`.
 
 **Rules**
@@ -420,29 +440,20 @@ shaped by the simple case and Firefly cannot leak into it.
 finds it → update applies) using scripted I/O; Firefly error paths (401, 422 with message surfaced)
 are tested; generated Firefly requests are snapshot-tested.
 
-### Phase 7 — CLI dev tool (`zettel-scan-cli`)
-- `zettel-scan-ocrs`: OCR of an image with `ocrs` into an `OcrResult` (engine `"ocrs"`), so a
-  photo can be processed on a desktop without a phone. Maps ocrs's text lines/words and their
-  boxes to `OcrFragment`s (**VERIFY** what granularity and confidence ocrs gives). The model files
-  are not committed: the CLI takes their directory (`--models`, default a cache dir) and
-  `scripts/fetch-ocrs-models.sh` downloads them (its host must be in the dev container's proxy
-  allow-list). Poor German accuracy is acceptable: it is a development engine.
-- `zettel-scan-cli ocr <image>` → prints the `OcrResult` JSON (to save as
-  `fixtures/ocr/<name>.ocrs.json`).
-- `zettel-scan-cli scan <image> [--config cfg.toml] [--book --backend <jsonl|firefly> [--dry-run]]`
-  → OCR + QR decoding of the image, then parse (and book): the whole flow from a photo.
-- `zettel-scan-cli parse <ocr.json> [--qr <payload>] [--config cfg.toml]` → prints `ParsedReceipt`.
+### Phase 8 — CLI dev tool (`zettel-scan-cli`)
+Builds on Phase 5's `ocr`, `qr`, `parse` and `scan`.
+- `zettel-scan-cli scan <image> --book --backend <jsonl|firefly> [--dry-run]` → books the parsed
+  receipt: the whole flow from a photo.
 - `zettel-scan-cli eval fixtures/` → per-field accuracy table across all fixtures and engines
   (this is the engine comparison tool).
-- `zettel-scan-cli qr <image>` → decodes QR via `zettel-scan-qr`.
 - `zettel-scan-cli book --backend <jsonl|firefly> ... --dry-run` prints the I/O operations; without
   `--dry-run` executes them (`reqwest` / `std::fs`, CLI only — keeps core sans-IO). Useful for
   testing against a real Firefly or a local JSONL file.
 
-**Done when:** `eval` runs on fixtures and prints a table; `scan` on a photo of a receipt prints
-a `ParsedReceipt`.
+**Done when:** `eval` runs on fixtures and prints a table; `scan --book --backend jsonl` on a photo
+appends the receipt to a JSONL file.
 
-### Phase 8 — Dioxus app shell (platform-independent parts)
+### Phase 9 — Dioxus app shell (platform-independent parts)
 - Screens:
   - **Capture:** `<input type="file" accept="image/*" capture="environment">`; downscale to
     ~2000 px long side + JPEG quality ~85 before OCR/upload.
@@ -471,7 +482,7 @@ a `ParsedReceipt`.
   Default `QrEngine` = `zettel-scan-qr` (rqrr). Engines are registered in a list so later
   `RemoteOcr` slots in without UI changes.
 - `io.rs` executes core `IoOp`s: HTTP with `reqwest` + `rustls`, files in app storage.
-- Every booked receipt is appended to the local training store (Phase 5).
+- Every booked receipt is appended to the local training store (Phase 6).
 - On desktop builds (`dx serve --platform desktop`) use a **`FixtureOcr`** engine that loads JSON
   from `fixtures/ocr/` — lets the UI be developed without a phone — and the `ocrs` engine
   (`zettel-scan-ocrs`) for real photos.
@@ -479,7 +490,7 @@ a `ParsedReceipt`.
 **Done when:** desktop build runs the full flow end-to-end using `FixtureOcr`, once with the
 JSONL backend and once against a real or demo Firefly instance.
 
-### Phase 9 — Android adapter (ML Kit)
+### Phase 10 — Android adapter (ML Kit)
 - `app/android-helper`: Kotlin object `MlKitOcr` with
   `@JvmStatic fun recognize(context: Context, path: String): String` → runs ML Kit Text
   Recognition v2 (bundled Latin model, i.e. on-device, no download at runtime; **VERIFY** bundled vs
@@ -498,7 +509,7 @@ JSONL backend and once against a real or demo Firefly instance.
 parsed, and books a transaction with attachment. Save the produced JSON as a new fixture
 (`<name>.mlkit.json`) — every device test should grow the fixture set.
 
-### Phase 10 — iOS adapter (Apple Vision)
+### Phase 11 — iOS adapter (Apple Vision)
 - `platform/ios.rs`: `VNRecognizeTextRequest` with `recognitionLevel = accurate`,
   `recognitionLanguages = ["de-DE","en-US"]`, `usesLanguageCorrection = false` (corrections hurt
   prices/abbreviations — test both). Convert bottom-left normalized boxes to top-left.
@@ -506,9 +517,9 @@ parsed, and books a transaction with attachment. Save the produced JSON as a new
   C ABI (`@_cdecl`) returning JSON — same pattern as Android. Document in `docs/ios.md`.
 - Requires macOS + Xcode; keep the crate compiling on Linux via `cfg(target_os = "ios")`.
 
-**Done when:** same as Phase 9, on an iPhone; fixtures saved as `<name>.apple-vision.json`.
+**Done when:** same as Phase 10, on an iPhone; fixtures saved as `<name>.apple-vision.json`.
 
-### Phase 11 — Hardening
+### Phase 12 — Hardening
 - Offline queue persistence and retry with backoff.
 - Error UX: backend error messages shown verbatim (e.g. Firefly 422); auth errors → settings.
 - `zettel-scan-cli eval` over all collected fixtures; record per-engine accuracy in `docs/decisions.md`.

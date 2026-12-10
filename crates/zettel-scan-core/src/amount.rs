@@ -4,14 +4,11 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
 
 /// The character between the units and the cents of an amount.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecimalSeparator {
-    #[serde(rename = ",")]
     Comma,
-    #[serde(rename = ".")]
     Dot,
 }
 
@@ -33,24 +30,20 @@ pub struct TrailingAmount<'a> {
     pub label: &'a str,
 }
 
-/// Finds an amount at the end of `line`: 1 to 5 digits, `separator`, 2 digits, preceded by the
-/// start of the line or whitespace. A minus directly before or after it makes it negative
-/// (`-0,50`, `0,50-`); a tax class marker after it (one uppercase ASCII letter or `*`, after
-/// whitespace) is skipped.
+/// Finds an amount at the end of `line`: 1 to 5 digits, a decimal separator (`,` or `.`, in
+/// any locale: followed by exactly two digits it is no thousands separator), optionally one
+/// space (as OCR reads some fonts), 2 digits, preceded by the start of the line or whitespace. A
+/// minus directly before or after it makes it negative (`-0,50`, `0,50-`); a tax class marker
+/// after it (one uppercase ASCII letter or `*`, after whitespace) is skipped.
 ///
 /// Thousands separators are not supported: `1.234,56` yields `None`, not `234,56`.
-pub fn trailing_amount(line: &str, separator: DecimalSeparator) -> Option<TrailingAmount<'_>> {
-    let captures = match separator {
-        DecimalSeparator::Comma => &COMMA_AMOUNT,
-        DecimalSeparator::Dot => &DOT_AMOUNT,
-    }
-    .captures(line)?;
+pub fn trailing_amount(line: &str) -> Option<TrailingAmount<'_>> {
+    let captures = AMOUNT.captures(line)?;
     let minus_before = captures.name("minus_before").is_some();
     let minus_after = captures.name("minus_after").is_some();
     if minus_before && minus_after {
         return None;
     }
-
     // Not optional in the regex, so present whenever it matched.
     let (units, cents) = (captures.name("units")?, captures.name("cents")?);
     let mantissa = digits_value(units.as_str()) * 100 + digits_value(cents.as_str());
@@ -66,26 +59,21 @@ pub fn trailing_amount(line: &str, separator: DecimalSeparator) -> Option<Traili
     })
 }
 
-static COMMA_AMOUNT: LazyLock<Regex> = LazyLock::new(|| amount_regex(DecimalSeparator::Comma));
-static DOT_AMOUNT: LazyLock<Regex> = LazyLock::new(|| amount_regex(DecimalSeparator::Dot));
-
-/// The regex of a trailing amount with `separator`, preceded by the line start or
-/// whitespace, followed by an optional tax class marker. `[0-9]`, not `\d`, which also matches
-/// non-ASCII digits.
-fn amount_regex(separator: DecimalSeparator) -> Regex {
-    let separator = regex::escape(&separator.as_char().to_string());
-    let pattern = format!(
+/// A trailing amount, preceded by the line start or whitespace, followed by an optional tax class
+/// marker. `[0-9]`, not `\d`, which also matches non-ASCII digits.
+static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
+    // Allowed by AGENTS.md: the pattern is a literal and the tests run the regex.
+    Regex::new(
         r"(?x)
         (?:^|\s)
         (?<minus_before>-)?
-        (?<units>[0-9]{{1,5}}) {separator} (?<cents>[0-9]{{2}})
+        (?<units>[0-9]{1,5}) [.,] \x20? (?<cents>[0-9]{2})
         (?<minus_after>-)?
         (?:\s+[A-Z*])?  # tax class marker
-        \s*$"
-    );
-    // Allowed by AGENTS.md: the pattern is a literal and the tests run both separators' regexes.
-    Regex::new(&pattern).expect("the amount pattern is valid")
-}
+        \s*$",
+    )
+    .expect("the amount pattern is valid")
+});
 
 /// The value of at most 7 ASCII digits.
 fn digits_value(digits: &str) -> i64 {
@@ -106,7 +94,7 @@ mod tests {
 
     #[test]
     fn finds_an_amount_after_a_label() {
-        let found = trailing_amount("Milch 3,5%  1,49", DecimalSeparator::Comma).unwrap();
+        let found = trailing_amount("Milch 3,5%  1,49").unwrap();
 
         assert_eq!(
             found,
@@ -119,7 +107,7 @@ mod tests {
 
     #[test]
     fn finds_an_amount_alone_on_its_line() {
-        let found = trailing_amount("12345,67", DecimalSeparator::Comma).unwrap();
+        let found = trailing_amount("12345,67").unwrap();
 
         assert_eq!(
             found,
@@ -131,18 +119,29 @@ mod tests {
     }
 
     #[test]
-    fn uses_the_given_separator() {
+    fn reads_a_comma_or_a_dot_as_the_decimal_separator() {
+        for line in ["Milch 1,49", "Milch 1.49"] {
+            assert_eq!(
+                trailing_amount(line).map(|found| found.amount),
+                Some(amount("1.49")),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_one_space_after_the_separator() {
+        // As ocrs reads the dot of some receipt fonts.
         assert_eq!(
-            trailing_amount("Milk 1.49", DecimalSeparator::Dot).map(|found| found.amount),
-            Some(amount("1.49"))
+            trailing_amount("Summe EUR 54. 13").map(|found| found.amount),
+            Some(amount("54.13"))
         );
-        assert_eq!(trailing_amount("Milk 1.49", DecimalSeparator::Comma), None);
     }
 
     #[test]
     fn reads_a_minus_before_or_after_the_amount() {
         for line in ["Rabatt -0,50", "Rabatt 0,50-"] {
-            let found = trailing_amount(line, DecimalSeparator::Comma).unwrap();
+            let found = trailing_amount(line).unwrap();
 
             assert_eq!(
                 found,
@@ -157,7 +156,7 @@ mod tests {
     #[test]
     fn skips_a_tax_class_marker() {
         for line in ["Brot 2,99 A", "Brot 2,99 *", "Brot 2,99  B  "] {
-            let found = trailing_amount(line, DecimalSeparator::Comma).unwrap();
+            let found = trailing_amount(line).unwrap();
 
             assert_eq!(
                 found,
@@ -179,24 +178,16 @@ mod tests {
             "Milch 1,499",
             "Milch 123456,00",
             "Summe 1.234,56",
+            "Summe 1,234.56",
+            "Milch 1.  49",
+            "Milch 1 49",
             "Milch1,49",
             "Milch 1,49 EUR",
             "Milch 1,49A",
             "Milch ,49",
             "Rabatt -0,50-",
         ] {
-            assert_eq!(
-                trailing_amount(line, DecimalSeparator::Comma),
-                None,
-                "{line:?}"
-            );
+            assert_eq!(trailing_amount(line), None, "{line:?}");
         }
-    }
-
-    #[test]
-    fn separator_deserializes_from_its_character() {
-        let separator: DecimalSeparator = serde_json::from_str(r#"",""#).unwrap();
-
-        assert_eq!(separator, DecimalSeparator::Comma);
     }
 }

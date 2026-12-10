@@ -112,7 +112,6 @@ impl PackBuilder {
             json: serde_json::json!({
                 "code": "xx",
                 "currency": "EUR",
-                "decimal_separator": ",",
                 "date_formats": ["%d.%m.%Y"],
                 "total_keywords": ["SUMME"],
                 "total_exclude": [],

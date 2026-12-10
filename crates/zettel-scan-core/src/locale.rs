@@ -11,7 +11,6 @@ use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
 
 use crate::{
-    amount::DecimalSeparator,
     normalize::{Keyword, NormalizedText},
     qr::ReceiptQrParser,
     receipt::{CardLast4, PaymentMethod},
@@ -24,7 +23,6 @@ use crate::{
 pub struct LocalePack {
     code: String,
     currency: String,
-    decimal_separator: DecimalSeparator,
     date_formats: Vec<DateFormat>,
     total_keywords: Vec<Keyword>,
     total_exclude: Vec<Keyword>,
@@ -45,10 +43,6 @@ impl LocalePack {
     /// The ISO 4217 code of the country's currency, e.g. `EUR`.
     pub fn currency(&self) -> &str {
         &self.currency
-    }
-
-    pub fn decimal_separator(&self) -> DecimalSeparator {
-        self.decimal_separator
     }
 
     /// The formats dates are printed in, at least one.
@@ -354,7 +348,6 @@ impl std::error::Error for PackError {
 struct RawPack {
     code: String,
     currency: String,
-    decimal_separator: DecimalSeparator,
     date_formats: Vec<String>,
     total_keywords: Vec<String>,
     total_exclude: Vec<String>,
@@ -392,7 +385,6 @@ impl TryFrom<RawPack> for LocalePack {
         Ok(LocalePack {
             code: raw.code,
             currency: raw.currency,
-            decimal_separator: raw.decimal_separator,
             date_formats: raw
                 .date_formats
                 .into_iter()

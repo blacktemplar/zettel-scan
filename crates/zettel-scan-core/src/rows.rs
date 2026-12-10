@@ -1,7 +1,7 @@
 //! Rebuilds the rows of a receipt from OCR fragments.
 
 use crate::{
-    amount::{DecimalSeparator, TrailingAmount, trailing_amount},
+    amount::{TrailingAmount, trailing_amount},
     ocr::{BBox, OcrFragment, OcrResult},
 };
 
@@ -47,8 +47,8 @@ impl Row {
     }
 
     /// The amount at the end of the row's text, see [`trailing_amount`].
-    pub fn trailing_amount(&self, separator: DecimalSeparator) -> Option<TrailingAmount<'_>> {
-        trailing_amount(&self.text, separator)
+    pub fn trailing_amount(&self) -> Option<TrailingAmount<'_>> {
+        trailing_amount(&self.text)
     }
 
     /// Builds a row of `fragments`; `None` if there are none.

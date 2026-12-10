@@ -1,7 +1,6 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
 use zettel_scan_core::{
-    amount::DecimalSeparator,
     locale::{PaymentClass, PaymentMatch},
     normalize::NormalizedText,
 };
@@ -60,7 +59,6 @@ fn austrian_pack_reads_euro_amounts_and_dates() {
     let at = pack("at");
 
     assert_eq!(at.currency(), "EUR");
-    assert_eq!(at.decimal_separator(), DecimalSeparator::Comma);
     let dates: Vec<_> = at
         .date_formats()
         .iter()

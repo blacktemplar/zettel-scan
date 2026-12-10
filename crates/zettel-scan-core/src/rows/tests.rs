@@ -253,7 +253,7 @@ fn finds_the_amount_at_the_row_end() {
         .build();
 
     let rows = rebuild(&ocr);
-    let found = rows[0].trailing_amount(DecimalSeparator::Comma).unwrap();
+    let found = rows[0].trailing_amount().unwrap();
 
     assert_eq!(found.amount, Decimal::from_str("1.49").unwrap());
     assert_eq!(found.label, "Milch");

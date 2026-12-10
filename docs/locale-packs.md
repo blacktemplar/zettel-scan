@@ -1,9 +1,10 @@
 # Locale packs
 
-A locale pack holds what is specific to one country's receipts: the currency, how amounts and dates
-are printed, and the words that label the total and name the payment method. Packs are data (TOML),
+A locale pack holds what is specific to one country's receipts: the currency, how dates are
+printed, and the words that label the total and name the payment method. Packs are data (TOML),
 so supporting a country needs no new parsing code. A country can also have its own receipt QR code
-parser (Austria: RKSV, Germany: DSFinV-K); that one is code.
+parser (Austria: RKSV, Germany: DSFinV-K); that one is code. Amounts need no pack key: `1,49` and
+`1.49` are read in every locale.
 
 The built-in packs are in `crates/zettel-scan-locales/packs/<code>.toml`.
 
@@ -12,7 +13,6 @@ The built-in packs are in `crates/zettel-scan-locales/packs/<code>.toml`.
 ```toml
 code = "at"                 # ISO 3166-1 alpha-2, lowercase; also the file name
 currency = "EUR"            # ISO 4217
-decimal_separator = ","     # "," or "."
 # jiff strtime syntax (https://docs.rs/jiff/latest/jiff/fmt/strtime/); those with a time first
 date_formats = ["%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y", "%d.%m.%y"]
 total_keywords = ["SUMME", "GESAMT", "ZU ZAHLEN"]   # label the total's row

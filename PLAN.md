@@ -18,7 +18,7 @@ automatically in their finance backend (first: Firefly III; also: a local JSON-L
 - **total**, **date** (reliable: deterministic extraction, no AI guessing)
 - **source account** chosen by payment method (cash / debit card ("Bankomatkarte") / credit card)
 - **merchant** (in Firefly: expense account)
-- **category** (merchant rules + a small trainable classifier; no LLM in v1)
+- **category** (merchant rules, learned from the user's choices on the review screen; no LLM in v1)
 - **description** (merchant + short item summary)
 - the **receipt photo attached** to the transaction (Firefly attachments API; file path for JSONL)
 
@@ -39,24 +39,25 @@ automatically in their finance backend (first: Firefly III; also: a local JSON-L
 
 ### Why the booking backend must be swappable
 1. **The hard part is reading receipts, not storing them.** OCR, QR parsing, locale packs and the
-   classifier are most of the work and most of the value. Tying them to one finance app would
+   merchant rules are most of the work and most of the value. Tying them to one finance app would
    make that work useless to everyone who doesn't run Firefly.
 2. **Reach and contributors.** Users of other self-hosted tools (Actual Budget, hledger/ledger/
    beancount, plain spreadsheets) can use and improve the receipt logic if they only need to add
    a small backend. More users → more locale packs and test fixtures → better extraction for all.
 3. **No lock-in for the user's own data.** Firefly may change its API, or the user may switch apps.
-   Receipts already captured, the trained classifier and the merchant rules must survive that.
+   Receipts already captured, the merchant rules and the training store must survive that.
 4. **A "just store it" mode is useful on its own:** a JSON-Lines/CSV file is the simplest possible
    backend, good for people without a finance app, for exporting, and for debugging.
 5. **It keeps the design honest.** Having two real implementations from the start (Firefly +
    JSON-Lines) proves the interface has no hidden Firefly assumptions. A one-implementation
    "abstraction" usually doesn't.
 6. **It is cheap now and expensive later.** Introducing the trait before the Firefly code exists
-   costs little; extracting it afterwards means touching config, UI, classifier and booking at once.
+   costs little; extracting it afterwards means touching config, UI, merchant rules and booking at once.
 
 ### Non-goals for v1 (but design must keep them possible)
 - Server-side OCR (`RemoteOcr` engine) and background jobs
 - LLM enrichment (category/description/splits)
+- A trained classifier for categories (see Phase 5)
 - Web/WASM build
 - Split transactions per item category
 
@@ -109,7 +110,7 @@ zettel-scan/
 │   │   │   ├── android.rs      # JNI calls to Kotlin helper
 │   │   │   └── ios.rs          # objc2 calls to Vision
 │   │   ├── io.rs               # executes core IoOps (HTTP via reqwest/rustls, files)
-│   │   └── storage.rs          # settings, secrets, classifier model + training store, offline queue
+│   │   └── storage.rs          # settings (incl. merchant rules), secrets, training store, offline queue
 │   └── android-helper/             # Kotlin: MlKitOcr.recognize(path): String (JSON)
 └── fixtures/
     ├── receipts/               # <name>.jpg (optional, may be gitignored for privacy)
@@ -161,7 +162,7 @@ pub struct ParsedReceipt {
 }
 
 pub struct Field<T> { pub value: Option<T>, pub source: FieldSource, pub confidence: f32 }
-pub enum FieldSource { QrCode, Rule, Ocr, Classifier, MerchantMap, UserInput, Enricher(String) }
+pub enum FieldSource { QrCode, Rule, Ocr, MerchantMap, UserInput, Photo, Enricher(String) }
 pub enum PaymentMethod { Cash, DebitCard, CreditCard, Unknown }
 ```
 
@@ -172,7 +173,7 @@ pub struct Config {
     pub locale_packs: Vec<String>,                 // e.g. ["at", "de"]
     pub accounts: AccountMapping,                  // PaymentMethod -> AccountRef
     pub card_last4_map: HashMap<String, AccountRef>, // "1234" -> account (overrides method)
-    pub merchant_map: Vec<MerchantRule>,           // pattern -> merchant name, category
+    pub merchant_map: Vec<MerchantRule>,           // key -> merchant name, category (see Phase 5)
     pub auto_book: bool,                           // false => always show review screen
     pub tag: String,                               // default "receipt-auto" (ignored if unsupported)
 }
@@ -310,7 +311,7 @@ exists and CI runs it.
 **Done when:** parser tests pass, including malformed payloads returning `None` (never panic).
 
 ### Phase 4 — Field extraction pipeline
-`pub fn parse(input: &ReceiptInput, cfg: &Config, locales: &LocaleSet, model: Option<&Classifier>) -> ParsedReceipt`
+`pub fn parse(input: &ReceiptInput, cfg: &Config, locales: &LocaleSet, today: Date) -> ParsedReceipt`
 
 Order of precedence per field:
 1. **Date:** QR → OCR date regex (prefer dates near top/bottom; reject future dates and dates
@@ -327,35 +328,43 @@ Order of precedence per field:
    not mapped.
 5. **Line items:** rows between header and total row with a trailing amount, excluding
    VAT/subtotal/deposit rows; keep raw text.
-6. **Category:** merchant_map category → classifier prediction (if model present and
-   probability ≥ threshold) → none (`NoCategory`, non-blocking).
+6. **Category:** merchant_map category → none (`NoCategory`, **blocking**: a receipt is never
+   booked without a category, also with `auto_book`).
 7. **Description:** `"{merchant}: {top 3 item texts, title-cased, abbreviated}"`, max 100 chars.
 
-`review_reasons` split into **blocking** (total/date/account uncertain) and **info**.
+`review_reasons` split into **blocking** (total/date/account uncertain, category missing) and **info**.
 
 **Done when:** golden tests: for every `fixtures/ocr/*.json` with an `expected/*.json`, the
 parsed fields match (use `insta` snapshots for full output). Start with ≥ 5 hand-made fixtures;
 the user will add real ones.
 
-### Phase 5 — Classifier (no external ML libs)
-- Multinomial Naive Bayes over TF-IDF-ish token features (or plain counts + Laplace smoothing —
-  start simple, measure).
-- Tokenizer: uppercase, normalized (same normalizer as Phase 2), split on non-alphanumerics, plus
-  character 3-grams of each token (robust to receipt abbreviations like `VOLLM.`).
-- Training example = (item texts + merchant, category). Per-receipt prediction = weighted vote of
-  item predictions by amount, or whole-receipt document — implement both, choose by test accuracy.
-- `Classifier::train(&[Example])`, `predict(&[&str]) -> Vec<(String, f32)>`,
-  `to_bytes()/from_bytes()` (serde + versioned header).
-- **Training data is stored locally and is backend-independent:** every booked or corrected
-  receipt appends a `TrainingExample { merchant, items, category, booked_at }` to a local
-  training store (JSON Lines; the core produces the `AppendFile` op, the platform chooses the
-  location). Switching backends keeps the model and its training data.
-- Optional import: a backend may offer a `training_examples()` flow (Firefly: transactions tagged
-  `receipt-auto` whose notes contain the item list) to bootstrap or merge from another device.
-  Not required for v1.
+### Phase 5 — Merchant rules learned from the review screen
+Categories come from merchant rules, not from a classifier: most receipts are categorized by their
+merchant alone (Billa → groceries), and a user who rarely corrects a category gives a classifier
+too little to learn from. Each new merchant costs the user one choice; every later receipt of it
+is categorized by the rule.
 
-**Done when:** unit tests on a synthetic dataset (e.g. ~200 generated grocery/drugstore/
-electronics items) reach a sensible accuracy; serialization round-trips.
+- **Rule keys:** besides `register_id` and `pattern`, a rule can be keyed by the merchant's **VAT
+  id** (`ATU12345678`, `DE123456789`), the same for all stores of a chain. The pipeline extracts
+  the VAT id from the receipt's rows (pattern per locale pack) into `ParsedReceipt` and matches
+  rules by VAT id → register id → pattern.
+- **Learning a rule** (core, pure): `Config::remember_merchant(receipt: &ParsedReceipt, merchant,
+  category)` adds a rule, or updates the one that matched, keyed by what identifies the merchant
+  best: the VAT id if found, else a pattern made from the merchant row as recognized (escaped,
+  whitespace-tolerant). Not the register id: it names one till, so it would miss the chain's
+  other stores. The platform stores the changed `Config`.
+- **Training store, kept for later:** every booked receipt appends a `TrainingExample { merchant,
+  items, category, booked_at }` to a local training store (JSON Lines; the core produces the
+  `AppendFile` op, the platform chooses the location). It is backend-independent and costs little;
+  it is the data a later LLM enricher (few-shot examples) or classifier would need.
+- Not now: item keyword rules (category by item text, for mixed shops), a table of known chains
+  shipped with the locale packs (chain → neutral shop type, mapped once to the user's
+  categories), and a trained classifier. Each is added only if real receipts show the need.
+
+**Done when:** unit tests: a rule learned from a receipt with a VAT id matches another store's
+receipt of the same chain; one learned from a receipt without matches the same merchant row read
+with other spacing; updating a matched rule changes it instead of adding one; a golden fixture
+matches its rule by VAT id.
 
 ### Phase 6 — Booking backends (sans-IO): trait, JSON-Lines, Firefly
 Implement §4.4. Order matters: **trait + JSON-Lines first, Firefly second**, so the interface is
@@ -438,11 +447,18 @@ a `ParsedReceipt`.
   - **Capture:** `<input type="file" accept="image/*" capture="environment">`; downscale to
     ~2000 px long side + JPEG quality ~85 before OCR/upload.
   - **Review:** shows parsed fields with source badges (QR / rule / guess), editable; booking
-    button. Skipped automatically if `auto_book` and no blocking review reasons.
+    button. Skipped automatically if `auto_book` and no blocking review reasons (a receipt
+    without category always stops here). The category is a picker of the backend's categories
+    (`CategoryMode::Fixed`) or a text field.
+    - **Merchant without a rule:** below merchant and category a checkbox, ticked by default,
+      "Always use this for {merchant}"; booking saves the rule (`Config::remember_merchant`).
+    - **Merchant with a rule, category changed:** a choice "Only this receipt" / "Update the
+      rule", both plainly on the screen (nothing on a timer).
   - **Settings:** backend choice (Firefly / JSON-Lines file) with backend-specific fields
     (Firefly: URL + token in secure storage, test connection; JSONL: file + photo folder),
     accounts for cash/debit/credit (picked from the backend if `AccountMode::FromBackend`, typed
     otherwise), card last-4 mapping, locale packs, auto-book toggle, OCR engine choice.
+    **Merchants:** the list of merchant rules, to rename, change the category or delete.
   - The UI reads `capabilities()` and adapts: hide attachments/tags/duplicate warnings when
     unsupported; category picker vs free-text field.
   - **Queue:** pending/failed uploads (offline queue) with retry.
@@ -455,8 +471,7 @@ a `ParsedReceipt`.
   Default `QrEngine` = `zettel-scan-qr` (rqrr). Engines are registered in a list so later
   `RemoteOcr` slots in without UI changes.
 - `io.rs` executes core `IoOp`s: HTTP with `reqwest` + `rustls`, files in app storage.
-- Corrections in Review are appended to the local training store so the classifier learns;
-  retrain on demand / weekly; store the model bytes in app storage (independent of backend).
+- Every booked receipt is appended to the local training store (Phase 5).
 - On desktop builds (`dx serve --platform desktop`) use a **`FixtureOcr`** engine that loads JSON
   from `fixtures/ocr/` — lets the UI be developed without a phone — and the `ocrs` engine
   (`zettel-scan-ocrs`) for real photos.
@@ -515,7 +530,7 @@ parsed, and books a transaction with attachment. Save the produced JSON as a new
   Results come with `FieldSource::Enricher(name)`. Flow for slow enrichers: book immediately with
   deterministic fields, then call `LedgerBackend::update` when the enrichment job finishes
   (backends without `update` capability just keep the first version).
-- **Split transactions** by per-item category (classifier already predicts per item).
+- **Split transactions** by per-item category (needs item-level categories: item rules or an LLM).
 - **WASM/web build** of the app with an open-source OCR engine.
 - **More backends:** Actual Budget, hledger/beancount plain-text journals, Nextcloud WebDAV as a
   photo store for backends without attachments (record stores the link).

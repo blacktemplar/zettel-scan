@@ -45,7 +45,7 @@ Keywords and receipt text are both normalized before matching:
 - case is ignored;
 - `Ä`, `AE` and `A` are the same (likewise `Ö`/`OE`/`O`, `Ü`/`UE`/`U`), so `RÜCKGELD` matches
   `Rueckgeld` and `RUCKGELD` (OCR often loses umlaut dots); `ß` matches `SS`;
-- `0` matches `O`, and `1`, `I` and `l` match each other (OCR confuses them);
+- `0` matches `O`, `1`, `I` and `l` match each other, and so do `M` and `N` (OCR confuses them);
 - punctuation and spaces only separate words: `EC KARTE` matches `EC-Karte:`.
 - a keyword word of five or more characters also matches with one character misread or missing
   (`SUMME` matches `SAMME` and `SMME`, not `SUMMEN`); shorter ones (`BAR`, `MWST`) match exactly;

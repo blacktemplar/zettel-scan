@@ -6,7 +6,7 @@ use std::fmt;
 /// characters OCR confuses folded, words separated by single spaces.
 ///
 /// The folding (after uppercasing, so `ß` becomes `SS`):
-/// - `0` → `O`; `1` and `L` → `I` (OCR confuses `1`, `l` and `I`);
+/// - `0` → `O`; `1` and `L` → `I` (OCR confuses `1`, `l` and `I`); `M` → `N` (and `m` and `n`);
 /// - `Ä`, `Ö`, `Ü` → `A`, `O`, `U`, and so are `AE`, `OE`, `UE` (`RÜCKGELD`, `RUECKGELD` and
 ///   `RUCKGELD`, umlaut dots OCR lost, all match);
 /// - anything not alphanumeric separates words, except that single letters separated by one
@@ -133,6 +133,7 @@ fn fold(word: &str) -> String {
         .map(|c| match c {
             '0' => 'O',
             '1' | 'L' => 'I',
+            'M' => 'N',
             'Ä' => 'A',
             'Ö' => 'O',
             'Ü' => 'U',
@@ -172,7 +173,7 @@ mod tests {
 
     #[test]
     fn uppercases() {
-        assert_eq!(normalized("Summe"), "SUMME");
+        assert_eq!(normalized("Summe"), "SUNNE");
     }
 
     #[test]
@@ -183,6 +184,7 @@ mod tests {
     #[test]
     fn folds_digits_ocr_confuses_with_letters() {
         assert_eq!(normalized("0O 1lIL"), "OO IIII");
+        assert_eq!(normalized("Mn"), "NN");
     }
 
     #[test]
@@ -210,14 +212,14 @@ mod tests {
             normalized("G e g e b e n  B a r 20,00"),
             "GEGEBEN BAR 2O OO"
         );
-        assert_eq!(normalized("Summe E U R"), "SUMME EUR");
+        assert_eq!(normalized("Summe E U R"), "SUNNE EUR");
     }
 
     #[test]
     fn keeps_single_letters_apart_from_words_and_digits() {
         assert_eq!(normalized("A 10,0% Netto"), "A IO O NETTO");
         assert_eq!(normalized("V PAY"), "V PAY");
-        assert_eq!(normalized("Milch x 2"), "MIICH X 2");
+        assert_eq!(normalized("Milch x 2"), "NIICH X 2");
     }
 
     #[test]
@@ -260,6 +262,7 @@ mod tests {
         assert!(contains("Summe zu zahIem", "ZU ZAHLEN"));
         assert!(contains("Summ 1,00", "SUMME"));
         assert!(contains("UMME", "SUMME"));
+        assert!(contains("Sunne 17.98", "SUMME"));
     }
 
     #[test]

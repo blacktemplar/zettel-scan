@@ -431,3 +431,5 @@ Found with `eval` on 16 receipt photos, read by ocrs and PaddleOCR:
 - **A total label without an amount takes the amount-only row directly above it, else below.**
   Spar prints the total large, half a line above `SUMME:`, so the two become rows of their own.
   The total's row, where the items end, is the upper of the two.
+- **`M` and `N` are folded together** for keyword matching, like `1`/`I`/`l`: PaddleOCR read
+  Bipa's `SUMME` as `Sunne`, two characters off. No keyword pair of the packs differs only there.

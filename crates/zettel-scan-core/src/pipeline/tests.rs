@@ -254,6 +254,23 @@ fn reads_the_time_of_a_format_with_time() {
 }
 
 #[test]
+fn reads_a_two_digit_year_after_formats_with_four() {
+    let receipt = Parse::new()
+        .pack(|pack| {
+            pack.set(
+                "date_formats",
+                json!(["%d.%m.%Y %H:%M", "%d.%m.%Y", "%d.%m.%y"]),
+            )
+        })
+        .run(ReceiptBuilder::new().line("A013/001 27.10.26 15:16"));
+
+    assert_eq!(
+        receipt.date.value,
+        Some(date(2026, 10, 27).at(15, 16, 0, 0))
+    );
+}
+
+#[test]
 fn prefers_a_plausible_date() {
     let receipt = Parse::new().run(
         ReceiptBuilder::new()

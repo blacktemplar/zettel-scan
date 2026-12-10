@@ -1,0 +1,353 @@
+//! Locale packs: a country's currency, formats and receipt keywords, documented in
+//! `docs/locale-packs.md`.
+
+use std::fmt;
+
+use jiff::{
+    civil::{self, Date, Time},
+    fmt::strtime::{self, BrokenDownTime},
+};
+use regex::{Regex, RegexBuilder};
+use serde::Deserialize;
+
+use crate::{
+    amount::DecimalSeparator,
+    normalize::{Keyword, NormalizedText},
+    receipt::PaymentMethod,
+};
+
+/// A country's currency, formats and receipt keywords. Deserializing validates it (see
+/// [`PackError`]) and rejects unknown keys.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(try_from = "RawPack")]
+pub struct LocalePack {
+    code: String,
+    currency: String,
+    decimal_separator: DecimalSeparator,
+    date_formats: Vec<DateFormat>,
+    total_keywords: Vec<Keyword>,
+    total_exclude: Vec<Keyword>,
+    cash: Vec<Keyword>,
+    debit: Vec<Keyword>,
+    credit: Vec<Keyword>,
+    card_last4_patterns: Vec<Regex>,
+}
+
+impl LocalePack {
+    /// The pack's code: an ISO 3166-1 alpha-2 country code in lowercase, e.g. `at`.
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    /// The ISO 4217 code of the country's currency, e.g. `EUR`.
+    pub fn currency(&self) -> &str {
+        &self.currency
+    }
+
+    pub fn decimal_separator(&self) -> DecimalSeparator {
+        self.decimal_separator
+    }
+
+    /// The formats dates are printed in, at least one.
+    pub fn date_formats(&self) -> &[DateFormat] {
+        &self.date_formats
+    }
+
+    /// Whether `text` labels the total: it contains a total keyword and no excluded one (such as
+    /// `ZWISCHENSUMME` or `MWST`).
+    pub fn is_total_label(&self, text: &NormalizedText) -> bool {
+        contains_any(text, &self.total_keywords) && !contains_any(text, &self.total_exclude)
+    }
+
+    /// The payment method `texts` (typically all rows of a receipt) name.
+    ///
+    /// Card keywords win over cash keywords, since card receipts often print cash words too
+    /// (`GEGEBEN BANKOMAT`, `RÜCKGELD 0,00`). Debit and credit keywords both found (as in
+    /// `VISA DEBIT`) make the match [`PaymentMatch::Ambiguous`].
+    pub fn payment<'a>(&self, texts: impl IntoIterator<Item = &'a NormalizedText>) -> PaymentMatch {
+        let (mut cash, mut debit, mut credit) = (false, false, false);
+        for text in texts {
+            cash |= contains_any(text, &self.cash);
+            debit |= contains_any(text, &self.debit);
+            credit |= contains_any(text, &self.credit);
+        }
+        match (cash, debit, credit) {
+            (_, true, true) => PaymentMatch::Ambiguous,
+            (_, true, false) => PaymentMatch::Found(PaymentClass::DebitCard),
+            (_, false, true) => PaymentMatch::Found(PaymentClass::CreditCard),
+            (true, false, false) => PaymentMatch::Found(PaymentClass::Cash),
+            (false, false, false) => PaymentMatch::NotFound,
+        }
+    }
+
+    /// The last four digits of the card printed in `text` (as recognized, not normalized), by the
+    /// first card pattern whose first participating group captures exactly four ASCII digits.
+    pub fn card_last4(&self, text: &str) -> Option<String> {
+        self.card_last4_patterns.iter().find_map(|pattern| {
+            pattern.captures_iter(text).find_map(|captures| {
+                let digits = captures.iter().skip(1).flatten().next()?.as_str();
+                (digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| digits.to_owned())
+            })
+        })
+    }
+}
+
+fn contains_any(text: &NormalizedText, keywords: &[Keyword]) -> bool {
+    keywords.iter().any(|keyword| text.contains(keyword))
+}
+
+/// A payment method a pack's keywords name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PaymentClass {
+    Cash,
+    DebitCard,
+    CreditCard,
+}
+
+impl From<PaymentClass> for PaymentMethod {
+    fn from(class: PaymentClass) -> Self {
+        match class {
+            PaymentClass::Cash => PaymentMethod::Cash,
+            PaymentClass::DebitCard => PaymentMethod::DebitCard,
+            PaymentClass::CreditCard => PaymentMethod::CreditCard,
+        }
+    }
+}
+
+/// What [`LocalePack::payment`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PaymentMatch {
+    /// No payment keyword.
+    NotFound,
+    Found(PaymentClass),
+    /// Both debit and credit keywords.
+    Ambiguous,
+}
+
+/// A validated `jiff` strtime format of a printed date, possibly with a time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DateFormat {
+    format: String,
+    has_time: bool,
+}
+
+impl DateFormat {
+    /// The format, e.g. `%d.%m.%Y`.
+    pub fn as_str(&self) -> &str {
+        &self.format
+    }
+
+    /// Whether the format includes a time of day.
+    pub fn has_time(&self) -> bool {
+        self.has_time
+    }
+
+    /// The date (and time, if the format has one) at the start of `text`, with the length of the
+    /// text it was read from; `None` if `text` does not start with a valid date in this format
+    /// or a digit follows it (so `%d.%m.%y` does not read `10.12.2026` as `10.12.20`).
+    pub fn parse_prefix(&self, text: &str) -> Option<(PrintedDate, usize)> {
+        let (parsed, len) = BrokenDownTime::parse_prefix(&self.format, text).ok()?;
+        if text.get(len..)?.starts_with(|c: char| c.is_ascii_digit()) {
+            return None;
+        }
+        let date = parsed.to_date().ok()?;
+        let time = if self.has_time {
+            Some(parsed.to_time().ok()?)
+        } else {
+            None
+        };
+        Some((PrintedDate { date, time }, len))
+    }
+}
+
+impl TryFrom<String> for DateFormat {
+    type Error = PackError;
+
+    /// Accepts a format that prints a date-time and reads the date back from it.
+    fn try_from(format: String) -> Result<Self, Self::Error> {
+        // A day, month and year that cannot be mixed up, in the range of two-digit years.
+        let probe = civil::date(2034, 11, 28).at(23, 59, 58, 0);
+        let parsed = strtime::format(&format, probe)
+            .and_then(|printed| BrokenDownTime::parse(&format, printed));
+        let parsed = match parsed {
+            Ok(parsed) => parsed,
+            Err(error) => return Err(PackError::DateFormat { format, error }),
+        };
+        if parsed.to_date().ok() != Some(probe.date()) {
+            return Err(PackError::DateFormatLosesDate(format));
+        }
+        // `to_time` defaults to midnight, so whether the format has an hour decides.
+        let has_time = parsed.hour().is_some() && parsed.to_time().is_ok();
+        Ok(DateFormat { format, has_time })
+    }
+}
+
+/// A date as printed on a receipt, with the time of day if printed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrintedDate {
+    pub date: Date,
+    pub time: Option<Time>,
+}
+
+/// Why a locale pack is invalid.
+#[derive(Debug, Clone)]
+pub enum PackError {
+    /// The code is not two lowercase ASCII letters.
+    Code(String),
+    /// The currency is not three uppercase ASCII letters.
+    Currency(String),
+    NoDateFormats,
+    /// `jiff` cannot print a date-time in the format or read it back.
+    DateFormat {
+        format: String,
+        error: jiff::Error,
+    },
+    /// The format does not give back the date it printed (e.g. it lacks the year).
+    DateFormatLosesDate(String),
+    NoTotalKeywords,
+    /// A keyword has no alphanumeric character.
+    EmptyKeyword {
+        list: &'static str,
+        keyword: String,
+    },
+    InvalidCardPattern {
+        pattern: String,
+        error: regex::Error,
+    },
+    /// A card pattern has no capture group for the digits.
+    CardPatternWithoutGroup(String),
+}
+
+impl fmt::Display for PackError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PackError::Code(code) => {
+                write!(f, "code {code:?} is not two lowercase ASCII letters")
+            }
+            PackError::Currency(currency) => {
+                write!(
+                    f,
+                    "currency {currency:?} is not three uppercase ASCII letters"
+                )
+            }
+            PackError::NoDateFormats => write!(f, "date_formats is empty"),
+            PackError::DateFormat { format, error } => {
+                write!(f, "date format {format:?} is unusable: {error}")
+            }
+            PackError::DateFormatLosesDate(format) => {
+                write!(f, "date format {format:?} does not contain a full date")
+            }
+            PackError::NoTotalKeywords => write!(f, "total_keywords is empty"),
+            PackError::EmptyKeyword { list, keyword } => {
+                write!(f, "keyword {keyword:?} in {list} has no letter or digit")
+            }
+            PackError::InvalidCardPattern { pattern, error } => {
+                write!(f, "card pattern {pattern:?} is invalid: {error}")
+            }
+            PackError::CardPatternWithoutGroup(pattern) => {
+                write!(f, "card pattern {pattern:?} has no capture group")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PackError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            PackError::DateFormat { error, .. } => Some(error),
+            PackError::InvalidCardPattern { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// A pack as written, before validation.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPack {
+    code: String,
+    currency: String,
+    decimal_separator: DecimalSeparator,
+    date_formats: Vec<String>,
+    total_keywords: Vec<String>,
+    total_exclude: Vec<String>,
+    payment: RawPayment,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPayment {
+    cash: Vec<String>,
+    debit: Vec<String>,
+    credit: Vec<String>,
+    card_last4_patterns: Vec<String>,
+}
+
+impl TryFrom<RawPack> for LocalePack {
+    type Error = PackError;
+
+    fn try_from(raw: RawPack) -> Result<Self, Self::Error> {
+        if !(raw.code.len() == 2 && raw.code.bytes().all(|b| b.is_ascii_lowercase())) {
+            return Err(PackError::Code(raw.code));
+        }
+        if !(raw.currency.len() == 3 && raw.currency.bytes().all(|b| b.is_ascii_uppercase())) {
+            return Err(PackError::Currency(raw.currency));
+        }
+        if raw.date_formats.is_empty() {
+            return Err(PackError::NoDateFormats);
+        }
+        if raw.total_keywords.is_empty() {
+            return Err(PackError::NoTotalKeywords);
+        }
+        let payment = raw.payment;
+        Ok(LocalePack {
+            code: raw.code,
+            currency: raw.currency,
+            decimal_separator: raw.decimal_separator,
+            date_formats: raw
+                .date_formats
+                .into_iter()
+                .map(DateFormat::try_from)
+                .collect::<Result<_, _>>()?,
+            total_keywords: keywords("total_keywords", raw.total_keywords)?,
+            total_exclude: keywords("total_exclude", raw.total_exclude)?,
+            cash: keywords("payment.cash", payment.cash)?,
+            debit: keywords("payment.debit", payment.debit)?,
+            credit: keywords("payment.credit", payment.credit)?,
+            card_last4_patterns: payment
+                .card_last4_patterns
+                .into_iter()
+                .map(card_pattern)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+fn keywords(list: &'static str, texts: Vec<String>) -> Result<Vec<Keyword>, PackError> {
+    texts
+        .into_iter()
+        .map(|text| {
+            Keyword::new(&text).ok_or(PackError::EmptyKeyword {
+                list,
+                keyword: text,
+            })
+        })
+        .collect()
+}
+
+/// Compiles a card pattern, case-insensitively (`xxxx1234` as well as `XXXX1234`).
+fn card_pattern(pattern: String) -> Result<Regex, PackError> {
+    let regex = match RegexBuilder::new(&pattern).case_insensitive(true).build() {
+        Ok(regex) => regex,
+        Err(error) => return Err(PackError::InvalidCardPattern { pattern, error }),
+    };
+    // The implicit group of the whole match counts too.
+    if regex.captures_len() < 2 {
+        return Err(PackError::CardPatternWithoutGroup(pattern));
+    }
+    Ok(regex)
+}
+
+#[cfg(test)]
+mod tests;

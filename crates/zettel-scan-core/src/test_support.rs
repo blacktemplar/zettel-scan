@@ -1,6 +1,9 @@
 //! Builders for test data.
 
-use crate::ocr::{BBox, OcrFragment, OcrResult, SchemaVersion};
+use crate::{
+    locale::LocalePack,
+    ocr::{BBox, OcrFragment, OcrResult, SchemaVersion},
+};
 
 /// Builds an [`OcrResult`] of a 1000 × 3000 pixel image without fragments by default.
 #[derive(Debug, Default)]
@@ -93,5 +96,71 @@ pub(crate) fn fragment(text: &str) -> FragmentBuilder {
         w: None,
         h: FragmentBuilder::HEIGHT,
         confidence: None,
+    }
+}
+
+/// Builds the JSON of a locale pack, by default a valid one with one date format (`%d.%m.%Y`),
+/// one total keyword (`SUMME`) and every other list empty.
+#[derive(Debug)]
+pub(crate) struct PackBuilder {
+    json: serde_json::Value,
+}
+
+impl PackBuilder {
+    pub(crate) fn new() -> Self {
+        PackBuilder {
+            json: serde_json::json!({
+                "code": "xx",
+                "currency": "EUR",
+                "decimal_separator": ",",
+                "date_formats": ["%d.%m.%Y"],
+                "total_keywords": ["SUMME"],
+                "total_exclude": [],
+                "payment": {
+                    "cash": [],
+                    "debit": [],
+                    "credit": [],
+                    "card_last4_patterns": [],
+                },
+            }),
+        }
+    }
+
+    /// Sets `key`, a dotted path like `payment.cash`, adding it if missing.
+    pub(crate) fn set(mut self, key: &str, value: impl Into<serde_json::Value>) -> Self {
+        let (parent, name) = self.parent(key);
+        parent.insert(name.to_owned(), value.into());
+        self
+    }
+
+    /// Removes `key`, a dotted path like `payment.cash`.
+    pub(crate) fn remove(mut self, key: &str) -> Self {
+        let (parent, name) = self.parent(key);
+        parent.remove(name);
+        self
+    }
+
+    /// The object containing `key` and the key's last segment.
+    fn parent<'k>(
+        &mut self,
+        key: &'k str,
+    ) -> (&mut serde_json::Map<String, serde_json::Value>, &'k str) {
+        let (path, name) = key.rsplit_once('.').unwrap_or(("", key));
+        let pointer = path
+            .split('.')
+            .filter(|s| !s.is_empty())
+            .fold(String::new(), |p, s| p + "/" + s);
+        let parent = self
+            .json
+            .pointer_mut(&pointer)
+            .and_then(|v| v.as_object_mut());
+        (
+            parent.unwrap_or_else(|| panic!("no object {path:?} in the pack")),
+            name,
+        )
+    }
+
+    pub(crate) fn build(self) -> Result<LocalePack, serde_json::Error> {
+        serde_json::from_value(self.json)
     }
 }

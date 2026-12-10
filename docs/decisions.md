@@ -246,3 +246,21 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   subtotal and VAT rows, a photo date, an ambiguous `Debit Mastercard` with a low-confidence total,
   a training receipt, and the skewed grocery receipt of Phase 1. Private fixtures are not
   golden-tested: their snapshots would be committed.
+
+## 2026-12-10: Categories by merchant rules, no classifier (plan change)
+
+- **No trained classifier in v1:** Phase 5 was a Naive Bayes classifier over item texts, trained
+  on the user's corrections. Most receipts are categorized by their merchant alone, and a user who
+  rarely corrects a category gives it little to learn from; with few examples it mostly learns the
+  merchant's tokens, which a merchant rule does exactly and explainably. Phase 5 now learns
+  merchant rules from the review screen instead. The training store stays, as data for a later
+  LLM enricher or classifier.
+- **A missing category blocks:** a receipt is not booked without a category, also with
+  `auto_book`. With rules learned on the review screen this stops only a new merchant's first
+  receipt, which is the moment the user's choice is needed. A `require_category` option for users
+  who don't need categories can come when someone asks.
+- **Rules keyed by VAT id:** a rule learned from a receipt is keyed by the merchant's VAT id if the
+  receipt shows one, else by a pattern of its merchant row; not by the QR code's register id,
+  which names a single till.
+- **Deferred:** item keyword rules and a table of known chains in the locale packs (chain →
+  neutral shop type → the user's category); added if real receipts show the need.

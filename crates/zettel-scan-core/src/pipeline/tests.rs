@@ -130,35 +130,11 @@ impl ReceiptQrParser for FakeQrParser {
     }
 }
 
-/// Predicts fixed categories and records the texts it was given.
-#[derive(Default)]
-struct FakeModel {
-    predictions: Vec<(String, f32)>,
-    texts: std::cell::RefCell<Vec<String>>,
-}
-
-impl FakeModel {
-    fn predicting(category: &str, probability: f32) -> Self {
-        FakeModel {
-            predictions: vec![(category.to_owned(), probability)],
-            ..FakeModel::default()
-        }
-    }
-}
-
-impl CategoryModel for FakeModel {
-    fn predict(&self, texts: &[&str]) -> Vec<(String, f32)> {
-        *self.texts.borrow_mut() = texts.iter().map(|text| (*text).to_owned()).collect();
-        self.predictions.clone()
-    }
-}
-
 /// Builds a parse: by default with one locale from [`PackBuilder`]'s defaults plus the cash
-/// keyword `BAR`, without QR parser, merchant rules, cards or model, on [`TODAY`].
+/// keyword `BAR`, without QR parser, merchant rules or cards, on [`TODAY`].
 struct Parse {
     packs: Vec<(PackBuilder, Option<QrReceiptData>)>,
     config: Config,
-    model: Option<FakeModel>,
 }
 
 impl Parse {
@@ -166,7 +142,6 @@ impl Parse {
         Parse {
             packs: vec![(PackBuilder::new().set("payment.cash", json!(["BAR"])), None)],
             config: Config::default(),
-            model: None,
         }
     }
 
@@ -210,11 +185,6 @@ impl Parse {
         self
     }
 
-    fn model(mut self, model: FakeModel) -> Self {
-        self.model = Some(model);
-        self
-    }
-
     fn run(&self, receipt: ReceiptBuilder) -> ParsedReceipt {
         let locales = self
             .packs
@@ -226,12 +196,10 @@ impl Parse {
                 Locale::new(pack.clone().build().unwrap(), qr)
             })
             .collect();
-        let model = self.model.as_ref().map(|model| model as &dyn CategoryModel);
         parse(
             &receipt.build(),
             &self.config,
             &LocaleSet::new(locales).unwrap(),
-            model,
             TODAY,
         )
     }
@@ -685,28 +653,12 @@ fn guesses_no_merchant_below_the_first_amount() {
 }
 
 #[test]
-fn predicts_the_category_from_items_and_merchant() {
-    let model = FakeModel::predicting("Groceries", 0.7);
-    let parse = Parse::new().model(model);
-
-    let receipt = parse.run(ReceiptBuilder::new().lines(&["Shop", "Milch 1,49", "SUMME 1,49"]));
-
-    assert_eq!(receipt.category.value.as_deref(), Some("Groceries"));
-    assert_eq!(receipt.category.source, FieldSource::Classifier);
-    assert_eq!(receipt.category.confidence, 0.7);
-    let texts = parse.model.as_ref().unwrap().texts.borrow().clone();
-    assert_eq!(texts, ["Milch", "Shop"]);
-}
-
-#[test]
-fn ignores_an_improbable_category() {
-    let receipt = Parse::new()
-        .model(FakeModel::predicting("Groceries", 0.4))
-        .run(ReceiptBuilder::new().line("Shop"));
+fn blocks_without_a_category() {
+    let receipt = Parse::new().run(ReceiptBuilder::new().line("Shop"));
 
     assert_eq!(receipt.category.value, None);
     assert!(has(&receipt, &ReviewReason::NoCategory));
-    assert!(!ReviewReason::NoCategory.is_blocking());
+    assert!(ReviewReason::NoCategory.is_blocking());
 }
 
 // Description

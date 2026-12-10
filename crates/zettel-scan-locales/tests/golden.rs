@@ -106,7 +106,7 @@ fn fixtures_parse_to_their_expected_fields() {
                 captured_at: input.captured_at,
             };
 
-            let parsed = pipeline::parse(&receipt, &input.config, &locales, None, input.today);
+            let parsed = pipeline::parse(&receipt, &input.config, &locales, input.today);
 
             let fields = Fields {
                 merchant: parsed.merchant.value.clone(),

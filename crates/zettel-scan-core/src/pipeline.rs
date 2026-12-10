@@ -21,13 +21,6 @@ use crate::{
     rows::{self, Row},
 };
 
-/// Predicts the category of a receipt from texts (its item texts and its merchant).
-pub trait CategoryModel {
-    /// Categories with their probabilities in `0.0..=1.0`, in any order; empty if the model knows
-    /// none.
-    fn predict(&self, texts: &[&str]) -> Vec<(String, f32)>;
-}
-
 /// The confidence of a value read from OCR text whose engine gives no confidence.
 const UNKNOWN_OCR_CONFIDENCE: f32 = 0.5;
 
@@ -58,9 +51,6 @@ const MERCHANT_GUESS_ROWS: usize = 8;
 /// A merchant guess needs at least this many letters.
 const MERCHANT_MIN_LETTERS: usize = 3;
 
-/// A classifier's prediction below this probability gives no category.
-const MIN_CATEGORY_PROBABILITY: f32 = 0.5;
-
 /// The description lists this many items, the most expensive.
 const DESCRIPTION_ITEMS: usize = 3;
 
@@ -75,17 +65,15 @@ const DESCRIPTION_MAX_CHARS: usize = 100;
 /// reasons, else with the fewest reasons, else the first.
 ///
 /// `today` is the date the receipt is parsed on (receipt-local), to tell implausible dates.
-/// `model` predicts the category when no merchant rule gives one.
 pub fn parse(
     input: &ReceiptInput,
     cfg: &Config,
     locales: &LocaleSet,
-    model: Option<&dyn CategoryModel>,
     today: Date,
 ) -> ParsedReceipt {
     let rows = rows::rebuild(&input.ocr);
     let parse = |locale| {
-        let (qr_read, receipt) = parse_with(locale, &rows, input, cfg, model, today);
+        let (qr_read, receipt) = parse_with(locale, &rows, input, cfg, today);
         (Score::of(qr_read, &receipt), receipt)
     };
     let mut best = parse(locales.first());
@@ -127,7 +115,6 @@ fn parse_with(
     rows: &[Row],
     input: &ReceiptInput,
     cfg: &Config,
-    model: Option<&dyn CategoryModel>,
     today: Date,
 ) -> (bool, ParsedReceipt) {
     let receipt = Receipt::new(locale.pack(), rows);
@@ -156,13 +143,7 @@ fn parse_with(
         .filter(|item| item.is_line_item)
         .map(|item| item.line_item.clone())
         .collect();
-    let category = category(
-        rule,
-        merchant.value.as_deref(),
-        &line_items,
-        model,
-        &mut reviews,
-    );
+    let category = category(rule, &mut reviews);
     let description = description(merchant.value.as_deref(), &line_items);
 
     let parsed = ParsedReceipt {
@@ -510,33 +491,13 @@ fn total(
     Field::new(ocr.amount, FieldSource::Ocr, confidence)
 }
 
-/// The category: the merchant rule's, else the model's most probable if probable enough.
-fn category(
-    rule: Option<&MerchantRule>,
-    merchant: Option<&str>,
-    items: &[LineItem],
-    model: Option<&dyn CategoryModel>,
-    reviews: &mut Vec<ReviewReason>,
-) -> Field<String> {
-    if let Some(category) = rule.and_then(|rule| rule.category.clone()) {
-        return Field::new(category, FieldSource::MerchantMap, 1.0);
-    }
-    let texts: Vec<&str> = items
-        .iter()
-        .map(|item| item.text.as_str())
-        .chain(merchant)
-        .collect();
-    let prediction = model
-        .map(|model| model.predict(&texts))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(_, probability)| *probability >= MIN_CATEGORY_PROBABILITY)
-        .max_by(|(_, a), (_, b)| a.total_cmp(b));
-    match prediction {
-        Some((category, probability)) => Field::new(category, FieldSource::Classifier, probability),
+/// The category: the merchant rule's, else none.
+fn category(rule: Option<&MerchantRule>, reviews: &mut Vec<ReviewReason>) -> Field<String> {
+    match rule.and_then(|rule| rule.category.clone()) {
+        Some(category) => Field::new(category, FieldSource::MerchantMap, 1.0),
         None => {
             reviews.push(ReviewReason::NoCategory);
-            Field::none(FieldSource::Classifier)
+            Field::none(FieldSource::MerchantMap)
         }
     }
 }

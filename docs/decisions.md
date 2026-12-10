@@ -176,11 +176,10 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
 
 ## 2026-12-10: Field extraction pipeline (Phase 4)
 
-- **Signature:** `pipeline::parse(input, cfg, locales, model, today)`. Beyond the plan's, it takes
+- **Signature:** `pipeline::parse(input, cfg, locales, today)`. Beyond the plan's, it takes
   `today` (receipt-local): telling a future or over a year old date needs a reference, and the core
-  reads no clock (sans-IO, and tests must not depend on the date). `model` is a
-  `&dyn CategoryModel`, a trait with Phase 5's planned `predict(&[&str]) -> Vec<(String, f32)>`, so
-  the pipeline is testable before the classifier exists and Phase 5's `Classifier` implements it.
+  reads no clock (sans-IO, and tests must not depend on the date). It takes no classifier: see
+  *Categories by merchant rules, no classifier* below.
 - **`LocaleSet`** (in `zettel_scan_core::locale`) holds `Locale`s: a pack and its country's QR
   parser (`Box<dyn ReceiptQrParser + Send + Sync>`; `&T` implements the trait too, for the
   `'static` built-in parsers). It is non-empty by construction (first + rest). The receipt is
@@ -225,8 +224,8 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   config order) → guess: the first of the top 8 rows, above the first with an amount, with at
   least 3 letters, no date, and no `merchant_skip` match, whitespace collapsed (always
   `MerchantGuess`, also when nothing is found).
-- **Category:** the merchant rule's → the model's most probable at ≥ 0.5 → none (`NoCategory`).
-  The model gets the item texts and the merchant.
+- **Category:** the merchant rule's → none (`NoCategory`, blocking: a receipt is not booked
+  without a category). `FieldSource::Classifier` is gone.
 - **Description:** `"{merchant}: {items}"`, items the 3 most expensive without repeats, each of
   its words with at least two letters and no digit (dropping quantities and sizes like `3,5%` or
   `500g`), title-cased, cut to 20 characters; the whole cut to 100 characters, ending in `…` if

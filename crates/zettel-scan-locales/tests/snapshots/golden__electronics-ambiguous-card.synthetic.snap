@@ -34,7 +34,7 @@ expression: parsed
   "vat_breakdown": [],
   "category": {
     "value": null,
-    "source": "classifier",
+    "source": "merchant_map",
     "confidence": 0.0
   },
   "description": "ELEKTRO PUNKT: Usb-c Kabel",

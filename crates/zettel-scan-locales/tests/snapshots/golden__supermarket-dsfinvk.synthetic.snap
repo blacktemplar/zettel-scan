@@ -55,7 +55,7 @@ expression: parsed
   ],
   "category": {
     "value": null,
-    "source": "classifier",
+    "source": "merchant_map",
     "confidence": 0.0
   },
   "description": "Frischmarkt Beispiel: Kaffee Crema, Äpfel Elstar, Spülmittel",

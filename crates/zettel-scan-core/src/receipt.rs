@@ -61,7 +61,6 @@ pub enum FieldSource {
     QrCode,
     Rule,
     Ocr,
-    Classifier,
     MerchantMap,
     UserInput,
     /// The photo's metadata (such as when it was taken).
@@ -159,8 +158,8 @@ pub enum ReviewReason {
 }
 
 impl ReviewReason {
-    /// Whether the receipt must not be booked without review: a safety-critical field (total,
-    /// date, account) is uncertain. The other reasons are informational.
+    /// Whether the receipt must not be booked without review: a field that must be right (total,
+    /// date, account, category) is uncertain or missing. The other reasons are informational.
     pub fn is_blocking(&self) -> bool {
         match self {
             ReviewReason::MissingTotal
@@ -170,11 +169,10 @@ impl ReviewReason {
             | ReviewReason::ImplausibleDate
             | ReviewReason::UnknownPayment
             | ReviewReason::AmbiguousPayment
+            | ReviewReason::NoCategory
             | ReviewReason::TrainingReceipt
             | ReviewReason::CancellationReceipt => true,
-            ReviewReason::TotalMismatch { .. }
-            | ReviewReason::MerchantGuess
-            | ReviewReason::NoCategory => false,
+            ReviewReason::TotalMismatch { .. } | ReviewReason::MerchantGuess => false,
         }
     }
 }

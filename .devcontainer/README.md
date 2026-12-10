@@ -3,7 +3,7 @@
 A container for working on zettel-scan, made for letting Claude Code work without asking
 (`bypassPermissions`). It has Rust stable with clippy and rust-analyzer, nightly rustfmt (for
 the unstable options in `rustfmt.toml`), prek for the pre-commit hooks, cargo-audit for the
-dependencies' advisories, Node, and Claude Code; cargo-warloc, to count lines of code, perf, to profile (*Profiling* below), and gh, reading GitHub with a read-only token
+dependencies' advisories, cargo-insta to review snapshot tests, Node, and Claude Code; cargo-warloc, to count lines of code, perf, to profile (*Profiling* below), and gh, reading GitHub with a read-only token
 (*GitHub CLI* below). What the project comes to need beyond that goes into `Dockerfile`, the hosts
 it needs into `proxy/allowed-domains.txt`.
 

@@ -1,6 +1,6 @@
 # The dev container: the toolchains of the hooks (.pre-commit-config.yaml; nightly only for rustfmt,
-# whose options in rustfmt.toml are unstable) and cargo-audit, perf for profiling, Node for Zed and
-# its external agents, and Claude Code. Everything is installed as root and owned by root, so the
+# whose options in rustfmt.toml are unstable), cargo-audit and cargo-insta, perf for profiling,
+# Node for Zed and its external agents, and Claude Code. Everything is installed as root and owned by root, so the
 # user `dev` working in the container cannot change it; there is no sudo.
 FROM node:24-trixie-slim AS node
 FROM ghcr.io/astral-sh/uv:0.13 AS uv
@@ -44,14 +44,17 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     && chmod -R a+rX /usr/local/rustup /usr/local/cargo
 
 # prek for the pre-commit hooks, cargo-audit (checks the dependencies for advisories, see PLAN.md),
+# cargo-insta (reviews the snapshots of insta; its version follows insta's in Cargo.toml),
 # cargo-warloc (counts lines of code) and rustfilt (demangles perf's reports), prebuilt where
 # released so
 ARG CARGO_AUDIT_VERSION=0.23.0
+ARG CARGO_INSTA_VERSION=1.49.0
 RUN curl -L --proto '=https' --tlsv1.2 -sSf \
         https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh \
         | CARGO_HOME=/usr/local/cargo bash \
     && CARGO_HOME=/usr/local/cargo cargo binstall -y --locked \
-        prek "cargo-audit@$CARGO_AUDIT_VERSION" cargo-warloc rustfilt \
+        prek "cargo-audit@$CARGO_AUDIT_VERSION" "cargo-insta@$CARGO_INSTA_VERSION" \
+        cargo-warloc rustfilt \
     && rm -rf /usr/local/cargo/registry /usr/local/cargo/git
 
 # Claude Code for the terminal; Zed's Claude Agent brings its own

@@ -386,3 +386,17 @@ default result had no total, no date and no item amount.
   fold across the code) neither rqrr (with or without the local binarization) nor ZXing's Rust
   port `rxing` reads it; rqrr did in one of 70 windows of 750 px, by luck of the offset. Not
   pursued: `rxing` reads nothing rqrr does not here, and would bring `chrono`.
+
+## 2026-12-10: Which total row, on receipts with more than one
+
+- **Found on a real receipt (Hofer):** a tax refund form for Swiss customers below the total has
+  rows labeled `Summe` and `Gesamt` (the gross amount, the VAT); and the amount rows between the
+  total and such a row became items whenever that row was taken as the total.
+- **The printed total is now, of the total-labeled rows with a positive amount:** the one with the
+  QR code's total; else the topmost the items above it add up to (±0.05); else the largest, the
+  **topmost** on a tie (it was the lowest). The row marks the end of the items, and amounts
+  repeated below the total (card slip, refund forms) are no items.
+- **Dates:** jiff's `%Y` also reads a two-digit year, so `27.10.25` was the year 25 with the
+  four-digit formats listed first; a year below 1000 is now never read.
+- **Letter-spaced words** (`B a r`): single letters separated by one character each are one word
+  for keyword matching. ocrs reads such a word as `Bar` anyway; other engines report the letters.

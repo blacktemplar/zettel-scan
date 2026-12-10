@@ -360,6 +360,59 @@ fn takes_the_largest_of_several_totals() {
 }
 
 #[test]
+fn takes_the_topmost_of_equal_totals() {
+    let receipt = Parse::new()
+        .pack(|pack| pack.set("total_keywords", json!(["SUMME", "BETRAG"])))
+        .run(ReceiptBuilder::new().lines(&[
+            "Milch 1,49",
+            "SUMME 5,00",
+            "Visa 5,00",
+            "Betrag 5,00",
+        ]));
+
+    let texts: Vec<_> = receipt.line_items.iter().map(|item| &item.text).collect();
+    assert_eq!(texts, ["Milch"]);
+}
+
+#[test]
+fn prefers_a_total_the_items_add_up_to() {
+    let receipt = Parse::new().run(ReceiptBuilder::new().lines(&[
+        "Milch 1,49",
+        "Brot 2,99",
+        "SUMME 4,48",
+        "Gutschein 50,00",
+        "Bonus-Summe 50,00",
+    ]));
+
+    assert_eq!(receipt.total.value, Some(amount("4.48")));
+    let texts: Vec<_> = receipt.line_items.iter().map(|item| &item.text).collect();
+    assert_eq!(texts, ["Milch", "Brot"]);
+}
+
+#[test]
+fn ends_the_items_at_the_total_of_the_qr_code() {
+    let receipt = Parse::new().qr(QrBuilder::new().total("12.34")).run(
+        ReceiptBuilder::new()
+            .lines(&[
+                "Milch 1,00",
+                "SUMME 12,34",
+                "Bruttobetrag 12,34",
+                "Summe 50,00",
+            ])
+            .qr("qr"),
+    );
+
+    let texts: Vec<_> = receipt.line_items.iter().map(|item| &item.text).collect();
+    assert_eq!(texts, ["Milch"]);
+    assert!(
+        !receipt
+            .review_reasons
+            .iter()
+            .any(|reason| matches!(reason, ReviewReason::TotalMismatch { .. }))
+    );
+}
+
+#[test]
 fn skips_excluded_total_rows() {
     let receipt = Parse::new()
         .pack(|pack| pack.set("total_exclude", json!(["MWST"])))

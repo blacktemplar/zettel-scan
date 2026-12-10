@@ -297,7 +297,7 @@ impl<'a> Receipt<'a> {
             .iter()
             .enumerate()
             .filter_map(|(row, text)| {
-                let found = text.trailing_amount(self.pack.decimal_separator())?;
+                let found = text.trailing_amount()?;
                 let is_total = found.amount > Decimal::ZERO
                     && self.pack.is_total_label(&NormalizedText::new(found.label));
                 is_total.then_some(OcrTotal {
@@ -317,10 +317,9 @@ impl<'a> Receipt<'a> {
         let Some(total_row) = total_row else {
             return Vec::new();
         };
-        let separator = self.pack.decimal_separator();
         let mut items = Vec::new();
         for (index, row) in self.rows[..total_row].iter().enumerate() {
-            let Some(found) = row.trailing_amount(separator) else {
+            let Some(found) = row.trailing_amount() else {
                 continue;
             };
             let label = NormalizedText::new(found.label);
@@ -333,7 +332,7 @@ impl<'a> Receipt<'a> {
             let mut text = found.label.to_owned();
             if !has_word(found.label)
                 && let Some(above) = index.checked_sub(1).map(|above| &self.rows[above])
-                && above.trailing_amount(separator).is_none()
+                && above.trailing_amount().is_none()
             {
                 text = format!("{} {}", above.text(), found.label)
                     .trim()
@@ -438,11 +437,10 @@ impl<'a> Receipt<'a> {
     /// The first of the top rows, above the first with an amount, that has some letters, no date
     /// and no `merchant_skip` pattern.
     fn merchant_guess(&self) -> Option<usize> {
-        let separator = self.pack.decimal_separator();
         self.rows
             .iter()
             .take(MERCHANT_GUESS_ROWS)
-            .take_while(|row| row.trailing_amount(separator).is_none())
+            .take_while(|row| row.trailing_amount().is_none())
             .position(|row| {
                 let text = row.text();
                 text.chars().filter(|c| c.is_alphabetic()).count() >= MERCHANT_MIN_LETTERS

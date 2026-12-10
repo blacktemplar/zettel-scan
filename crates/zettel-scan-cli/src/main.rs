@@ -3,8 +3,8 @@
 use std::{fs, path::PathBuf};
 
 use anyhow::Context;
-use clap::{Parser, Subcommand, ValueEnum};
-use zettel_scan_core::{amount::DecimalSeparator, ocr::OcrResult, rows};
+use clap::{Parser, Subcommand};
+use zettel_scan_core::{ocr::OcrResult, rows};
 
 #[derive(Parser)]
 #[command(about)]
@@ -20,37 +20,16 @@ enum Command {
     Rows {
         /// The OcrResult JSON file.
         path: PathBuf,
-        /// The decimal separator of amounts.
-        #[arg(long, value_enum, default_value_t = Separator::Comma)]
-        decimal_separator: Separator,
     },
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum Separator {
-    Comma,
-    Dot,
-}
-
-impl From<Separator> for DecimalSeparator {
-    fn from(separator: Separator) -> Self {
-        match separator {
-            Separator::Comma => DecimalSeparator::Comma,
-            Separator::Dot => DecimalSeparator::Dot,
-        }
-    }
 }
 
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
-        Command::Rows {
-            path,
-            decimal_separator,
-        } => print_rows(&path, decimal_separator.into()),
+        Command::Rows { path } => print_rows(&path),
     }
 }
 
-fn print_rows(path: &PathBuf, separator: DecimalSeparator) -> anyhow::Result<()> {
+fn print_rows(path: &PathBuf) -> anyhow::Result<()> {
     let json = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let ocr: OcrResult =
         serde_json::from_str(&json).with_context(|| format!("parsing {}", path.display()))?;
@@ -65,9 +44,7 @@ fn print_rows(path: &PathBuf, separator: DecimalSeparator) -> anyhow::Result<()>
         let confidence = row
             .min_confidence()
             .map_or_else(|| "-".to_owned(), |c| format!("{c:.2}"));
-        let amount = row
-            .trailing_amount(separator)
-            .map(|found| found.amount.to_string());
+        let amount = row.trailing_amount().map(|found| found.amount.to_string());
         let line = format!(
             "{confidence:>4}  {:<width$}  {}",
             row.text(),

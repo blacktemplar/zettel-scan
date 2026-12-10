@@ -776,7 +776,6 @@ fn prefers_the_locale_with_fewer_blocking_reasons() {
         .locale(
             PackBuilder::new()
                 .set("currency", "USD")
-                .set("decimal_separator", ".")
                 .set("total_keywords", json!(["TOTAL"])),
             None,
         )

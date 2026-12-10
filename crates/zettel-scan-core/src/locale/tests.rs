@@ -21,14 +21,12 @@ fn loads_a_valid_pack() {
     let pack = PackBuilder::new()
         .set("code", "at")
         .set("currency", "EUR")
-        .set("decimal_separator", ".")
         .set("date_formats", json!(["%d.%m.%Y", "%d.%m.%Y %H:%M"]))
         .build()
         .unwrap();
 
     assert_eq!(pack.code(), "at");
     assert_eq!(pack.currency(), "EUR");
-    assert_eq!(pack.decimal_separator(), DecimalSeparator::Dot);
     let formats: Vec<_> = pack.date_formats().iter().map(DateFormat::as_str).collect();
     assert_eq!(formats, ["%d.%m.%Y", "%d.%m.%Y %H:%M"]);
 }
@@ -69,11 +67,6 @@ fn rejects_a_currency_that_is_not_three_uppercase_letters() {
             "{currency:?}"
         );
     }
-}
-
-#[test]
-fn rejects_an_unknown_decimal_separator() {
-    assert!(error_of(PackBuilder::new().set("decimal_separator", "'")).contains("unknown variant"));
 }
 
 #[test]

@@ -275,3 +275,17 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
 - **Now** a fragment joins the row if its (de-skewed) center is at most half a median fragment
   height from the mean center of the row's fragments. A tall box joins one of the lines it spans
   and no longer merges them. The test uses the boxes of that receipt with neutral texts.
+
+## 2026-12-10: Amounts with a comma or a dot, in every locale
+
+- **Found on a real receipt:** an Austrian supermarket (Sutterlüty) prints `7.99`, not `7,99`; the
+  `at` pack's `decimal_separator = ","` made every amount on it unreadable, so there was no total
+  and no item. The pack key is removed: a trailing amount has either separator, in every locale. A
+  separator followed by exactly two digits is never a thousands separator, so this is unambiguous
+  (thousands separators stay unsupported).
+- **One space after the separator** is accepted (`54. 13`): ocrs reads the dot of receipt fonts
+  like that. Not a space instead of the separator (`1 99`), which would read item counts as amounts.
+- `DecimalSeparator` stays for the QR parsers, whose formats fix the separator. The CLI's `rows`
+  loses `--decimal-separator`.
+- The synthetic fixture `electronics-ambiguous-card` misread an amount as `19.99` so that the items
+  would not add up; that is now a valid amount, so the misread became `1999`.

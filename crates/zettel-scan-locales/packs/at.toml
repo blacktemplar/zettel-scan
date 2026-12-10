@@ -1,7 +1,6 @@
 # Austria. See docs/locale-packs.md for the format.
 code = "at"
 currency = "EUR"
-decimal_separator = ","
 # jiff strtime syntax; those with a time first, so that a date-time is not read as a bare date
 date_formats = ["%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y", "%d.%m.%y"]
 total_keywords = ["SUMME", "GESAMT", "GESAMTSUMME", "ZU ZAHLEN", "TOTAL", "BETRAG"]

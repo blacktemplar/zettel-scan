@@ -36,6 +36,14 @@ pub struct ParsedReceipt {
     pub review_reasons: Vec<ReviewReason>,
 }
 
+impl ParsedReceipt {
+    /// Whether the receipt must not be booked without review: one of its review reasons is
+    /// blocking.
+    pub fn needs_review(&self) -> bool {
+        self.review_reasons.iter().any(ReviewReason::is_blocking)
+    }
+}
+
 /// An extracted value with where it came from and how sure the pipeline is of it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Field<T> {
@@ -56,6 +64,8 @@ pub enum FieldSource {
     Classifier,
     MerchantMap,
     UserInput,
+    /// The photo's metadata (such as when it was taken).
+    Photo,
     /// An enricher, by its id.
     Enricher(String),
 }
@@ -142,6 +152,10 @@ pub enum ReviewReason {
     MerchantGuess,
     /// No category was found.
     NoCategory,
+    /// The QR code marks a training receipt: nothing was sold.
+    TrainingReceipt,
+    /// The QR code marks a cancellation (storno) of an earlier sale.
+    CancellationReceipt,
 }
 
 impl ReviewReason {
@@ -155,7 +169,9 @@ impl ReviewReason {
             | ReviewReason::DateFromPhoto
             | ReviewReason::ImplausibleDate
             | ReviewReason::UnknownPayment
-            | ReviewReason::AmbiguousPayment => true,
+            | ReviewReason::AmbiguousPayment
+            | ReviewReason::TrainingReceipt
+            | ReviewReason::CancellationReceipt => true,
             ReviewReason::TotalMismatch { .. }
             | ReviewReason::MerchantGuess
             | ReviewReason::NoCategory => false,

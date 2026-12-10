@@ -12,6 +12,12 @@ pub trait ReceiptQrParser {
     fn parse(&self, payload: &str) -> Option<QrReceiptData>;
 }
 
+impl<T: ReceiptQrParser + ?Sized> ReceiptQrParser for &T {
+    fn parse(&self, payload: &str) -> Option<QrReceiptData> {
+        (**self).parse(payload)
+    }
+}
+
 /// What a receipt's QR code says about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QrReceiptData {

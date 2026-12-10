@@ -7,6 +7,7 @@ pub mod config;
 pub mod locale;
 pub mod normalize;
 pub mod ocr;
+pub mod pipeline;
 pub mod qr;
 pub mod receipt;
 pub mod rows;

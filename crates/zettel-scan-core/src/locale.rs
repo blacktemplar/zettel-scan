@@ -13,6 +13,7 @@ use serde::Deserialize;
 use crate::{
     amount::DecimalSeparator,
     normalize::{Keyword, NormalizedText},
+    qr::ReceiptQrParser,
     receipt::{CardLast4, PaymentMethod},
 };
 
@@ -110,6 +111,63 @@ impl LocalePack {
                 CardLast4::new(captures.iter().skip(1).flatten().next()?.as_str())
             })
         })
+    }
+}
+
+/// A locale pack with the parser of its country's receipt QR code, if it has one.
+pub struct Locale {
+    pack: LocalePack,
+    qr: Option<Box<dyn ReceiptQrParser + Send + Sync>>,
+}
+
+impl Locale {
+    pub fn new(pack: LocalePack, qr: Option<Box<dyn ReceiptQrParser + Send + Sync>>) -> Self {
+        Locale { pack, qr }
+    }
+
+    pub fn pack(&self) -> &LocalePack {
+        &self.pack
+    }
+
+    pub fn qr_parser(&self) -> Option<&(dyn ReceiptQrParser + Send + Sync)> {
+        self.qr.as_deref()
+    }
+}
+
+impl fmt::Debug for Locale {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Locale")
+            .field("pack", &self.pack.code)
+            .field("qr", &self.qr.is_some())
+            .finish()
+    }
+}
+
+/// The locales a receipt may be from, at least one, in order of preference.
+#[derive(Debug)]
+pub struct LocaleSet {
+    first: Locale,
+    rest: Vec<Locale>,
+}
+
+impl LocaleSet {
+    /// The set of `locales`; `None` if there are none.
+    pub fn new(locales: Vec<Locale>) -> Option<Self> {
+        let mut locales = locales.into_iter();
+        Some(LocaleSet {
+            first: locales.next()?,
+            rest: locales.collect(),
+        })
+    }
+
+    /// The most preferred locale.
+    pub fn first(&self) -> &Locale {
+        &self.first
+    }
+
+    /// The locales in order of preference; never empty.
+    pub fn iter(&self) -> impl Iterator<Item = &Locale> {
+        std::iter::once(&self.first).chain(&self.rest)
     }
 }
 

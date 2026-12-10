@@ -71,7 +71,14 @@ fn austrian_pack_reads_euro_amounts_and_dates() {
 fn austrian_pack_recognizes_total_labels() {
     let at = pack("at");
 
-    for text in ["SUMME", "Summe EUR", "Zu zahlen", "Gesamt", "BETRAG"] {
+    for text in [
+        "SUMME",
+        "Summe EUR",
+        "Zu zahlen",
+        "Gesamt",
+        "BETRAG",
+        "HOFER PREIS EUR",
+    ] {
         assert!(is_total_label(&at, text), "{text:?}");
     }
     for text in [
@@ -94,6 +101,7 @@ fn austrian_pack_recognizes_payment_methods() {
             &["BAR", "Rückgeld 0,51"][..],
             PaymentMatch::Found(PaymentClass::Cash),
         ),
+        (&["B a r"], PaymentMatch::Found(PaymentClass::Cash)),
         (
             &["Gegeben BANKOMAT 12,34"],
             PaymentMatch::Found(PaymentClass::DebitCard),

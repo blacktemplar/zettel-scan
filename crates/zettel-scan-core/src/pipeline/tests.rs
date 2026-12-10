@@ -254,6 +254,23 @@ fn reads_the_time_of_a_format_with_time() {
 }
 
 #[test]
+fn reads_a_two_digit_year_after_formats_with_four() {
+    let receipt = Parse::new()
+        .pack(|pack| {
+            pack.set(
+                "date_formats",
+                json!(["%d.%m.%Y %H:%M", "%d.%m.%Y", "%d.%m.%y"]),
+            )
+        })
+        .run(ReceiptBuilder::new().line("A013/001 27.10.26 15:16"));
+
+    assert_eq!(
+        receipt.date.value,
+        Some(date(2026, 10, 27).at(15, 16, 0, 0))
+    );
+}
+
+#[test]
 fn prefers_a_plausible_date() {
     let receipt = Parse::new().run(
         ReceiptBuilder::new()
@@ -340,6 +357,59 @@ fn takes_the_largest_of_several_totals() {
         .run(ReceiptBuilder::new().lines(&["SUMME 12,30", "Bon-Summe 2,00", "Betrag 12,30"]));
 
     assert_eq!(receipt.total.value, Some(amount("12.30")));
+}
+
+#[test]
+fn takes_the_topmost_of_equal_totals() {
+    let receipt = Parse::new()
+        .pack(|pack| pack.set("total_keywords", json!(["SUMME", "BETRAG"])))
+        .run(ReceiptBuilder::new().lines(&[
+            "Milch 1,49",
+            "SUMME 5,00",
+            "Visa 5,00",
+            "Betrag 5,00",
+        ]));
+
+    let texts: Vec<_> = receipt.line_items.iter().map(|item| &item.text).collect();
+    assert_eq!(texts, ["Milch"]);
+}
+
+#[test]
+fn prefers_a_total_the_items_add_up_to() {
+    let receipt = Parse::new().run(ReceiptBuilder::new().lines(&[
+        "Milch 1,49",
+        "Brot 2,99",
+        "SUMME 4,48",
+        "Gutschein 50,00",
+        "Bonus-Summe 50,00",
+    ]));
+
+    assert_eq!(receipt.total.value, Some(amount("4.48")));
+    let texts: Vec<_> = receipt.line_items.iter().map(|item| &item.text).collect();
+    assert_eq!(texts, ["Milch", "Brot"]);
+}
+
+#[test]
+fn ends_the_items_at_the_total_of_the_qr_code() {
+    let receipt = Parse::new().qr(QrBuilder::new().total("12.34")).run(
+        ReceiptBuilder::new()
+            .lines(&[
+                "Milch 1,00",
+                "SUMME 12,34",
+                "Bruttobetrag 12,34",
+                "Summe 50,00",
+            ])
+            .qr("qr"),
+    );
+
+    let texts: Vec<_> = receipt.line_items.iter().map(|item| &item.text).collect();
+    assert_eq!(texts, ["Milch"]);
+    assert!(
+        !receipt
+            .review_reasons
+            .iter()
+            .any(|reason| matches!(reason, ReviewReason::TotalMismatch { .. }))
+    );
 }
 
 #[test]

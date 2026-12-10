@@ -9,7 +9,8 @@ use std::fmt;
 /// - `0` → `O`; `1` and `L` → `I` (OCR confuses `1`, `l` and `I`);
 /// - `Ä`, `Ö`, `Ü` → `A`, `O`, `U`, and so are `AE`, `OE`, `UE` (`RÜCKGELD`, `RUECKGELD` and
 ///   `RUCKGELD`, umlaut dots OCR lost, all match);
-/// - anything not alphanumeric separates words.
+/// - anything not alphanumeric separates words, except that single letters separated by one
+///   character each form a word (`B a r` is `BAR`, as printed letter-spaced).
 ///
 /// So normalized text is only for matching, never shown: `Geld 10,00` becomes `GEID IO OO`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -18,30 +19,23 @@ pub struct NormalizedText(String);
 impl NormalizedText {
     /// Normalizes `text`.
     pub fn new(text: &str) -> Self {
-        let mut folded = String::with_capacity(text.len());
-        // Whether a separator is pending between the last word and the next.
-        let mut separate = false;
-        for c in text.chars().flat_map(char::to_uppercase) {
-            if !c.is_alphanumeric() {
-                separate = !folded.is_empty();
-                continue;
+        let mut words: Vec<String> = Vec::new();
+        // Whether the last word is a single letter followed by exactly one separator, so that a
+        // following single letter continues it (`B a r` is `BAR`).
+        let mut spaced = false;
+        for (separator, word) in words_of(text) {
+            let letter = word.chars().count() == 1 && word.chars().all(char::is_alphabetic);
+            match words.last_mut() {
+                Some(last) if spaced && letter && separator == 1 => last.push_str(word),
+                _ => words.push(word.to_owned()),
             }
-            if separate {
-                folded.push(' ');
-                separate = false;
-            }
-            folded.push(match c {
-                '0' => 'O',
-                '1' | 'L' => 'I',
-                'Ä' => 'A',
-                'Ö' => 'O',
-                'Ü' => 'U',
-                c => c,
-            });
+            spaced = letter;
         }
+        let folded: Vec<String> = words.iter().map(|word| fold(word)).collect();
         // The digraphs cannot span a word boundary: words are separated by a space.
         NormalizedText(
             folded
+                .join(" ")
                 .replace("AE", "A")
                 .replace("OE", "O")
                 .replace("UE", "U"),
@@ -76,6 +70,37 @@ impl fmt::Display for NormalizedText {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+/// The alphanumeric words of `text`, each with the number of characters separating it from the
+/// previous word (or the start).
+fn words_of(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut separator = 0;
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter_map(move |word| {
+            if word.is_empty() {
+                separator += 1;
+                return None;
+            }
+            let found = (separator, word);
+            separator = 1;
+            Some(found)
+        })
+}
+
+/// `word` uppercased and folded as described at [`NormalizedText`].
+fn fold(word: &str) -> String {
+    word.chars()
+        .flat_map(char::to_uppercase)
+        .map(|c| match c {
+            '0' => 'O',
+            '1' | 'L' => 'I',
+            'Ä' => 'A',
+            'Ö' => 'O',
+            'Ü' => 'U',
+            c => c,
+        })
+        .collect()
 }
 
 /// One or more words to look for in [`NormalizedText`]; never empty.
@@ -138,6 +163,23 @@ mod tests {
     #[test]
     fn keeps_other_letters() {
         assert_eq!(normalized("Café"), "CAFÉ");
+    }
+
+    #[test]
+    fn joins_letter_spaced_words() {
+        assert_eq!(normalized("B a r"), "BAR");
+        assert_eq!(
+            normalized("G e g e b e n  B a r 20,00"),
+            "GEGEBEN BAR 2O OO"
+        );
+        assert_eq!(normalized("Summe E U R"), "SUMME EUR");
+    }
+
+    #[test]
+    fn keeps_single_letters_apart_from_words_and_digits() {
+        assert_eq!(normalized("A 10,0% Netto"), "A IO O NETTO");
+        assert_eq!(normalized("V PAY"), "V PAY");
+        assert_eq!(normalized("Milch x 2"), "MIICH X 2");
     }
 
     #[test]

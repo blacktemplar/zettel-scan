@@ -47,6 +47,8 @@ Keywords and receipt text are both normalized before matching:
   `Rueckgeld` and `RUCKGELD` (OCR often loses umlaut dots); `ß` matches `SS`;
 - `0` matches `O`, and `1`, `I` and `l` match each other (OCR confuses them);
 - punctuation and spaces only separate words: `EC KARTE` matches `EC-Karte:`.
+- single letters separated by one space each are one word: `BAR` matches `B a r`, printed
+  letter-spaced.
 
 A keyword matches **whole words** only: `BAR` matches `BAR 20,00` but not `BARILLA`, and
 `SUMME` does not match `ZWISCHENSUMME` (so list compound words such as `GESAMTSUMME` on their own).
@@ -65,7 +67,8 @@ first capture group that took part in the match must be exactly four ASCII digit
 
 **Dates** must stand at the start of the text tried and must not be followed by a digit. List
 formats with a time before the date-only ones: `%d.%m.%Y` also reads the date of
-`10.12.2026 14:30`, so the first format that matches should be the most complete.
+`10.12.2026 14:30`, so the first format that matches should be the most complete. A year below 1000
+is never read, so `%d.%m.%Y` leaves `27.10.25` to a later `%d.%m.%y`.
 
 **Merchant:** without a rule of the user's merchant map, the merchant is guessed as the first of
 the top rows that has a few letters, no amount and no date, and that no `merchant_skip` pattern

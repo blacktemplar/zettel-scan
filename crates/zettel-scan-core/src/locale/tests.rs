@@ -174,6 +174,13 @@ fn reads_no_date_followed_by_a_digit() {
 }
 
 #[test]
+fn reads_no_short_year_with_a_four_digit_year_format() {
+    for text in ["10.12.26", "10.12.026", "10.12.6"] {
+        assert_eq!(date_format("%d.%m.%Y").parse_prefix(text), None, "{text:?}");
+    }
+}
+
+#[test]
 fn reads_no_date_that_does_not_exist_or_is_elsewhere() {
     let format = date_format("%d.%m.%Y");
 

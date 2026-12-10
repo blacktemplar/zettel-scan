@@ -197,6 +197,9 @@ pub enum PaymentMatch {
     Ambiguous,
 }
 
+/// The earliest year a printed date is read with.
+const MIN_YEAR: i16 = 1000;
+
 /// A validated `jiff` strtime format of a printed date, possibly with a time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DateFormat {
@@ -217,13 +220,18 @@ impl DateFormat {
 
     /// The date (and time, if the format has one) at the start of `text`, with the length of the
     /// text it was read from; `None` if `text` does not start with a valid date in this format
-    /// or a digit follows it (so `%d.%m.%y` does not read `10.12.2026` as `10.12.20`).
+    /// or a digit follows it (so `%d.%m.%y` does not read `10.12.2026` as `10.12.20`), or the
+    /// year is below 1000 (so `%d.%m.%Y` does not read `27.10.25` as the year 25).
     pub fn parse_prefix(&self, text: &str) -> Option<(PrintedDate, usize)> {
         let (parsed, len) = BrokenDownTime::parse_prefix(&self.format, text).ok()?;
         if text.get(len..)?.starts_with(|c: char| c.is_ascii_digit()) {
             return None;
         }
         let date = parsed.to_date().ok()?;
+        // `%Y` also reads a year of one to three digits.
+        if date.year() < MIN_YEAR {
+            return None;
+        }
         let time = if self.has_time {
             Some(parsed.to_time().ok()?)
         } else {

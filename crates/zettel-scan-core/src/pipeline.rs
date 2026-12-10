@@ -132,7 +132,7 @@ fn parse_with(
         Some(QrReceiptKind::Sale) | None => {}
     }
     let date = receipt.date(qr.as_ref(), input.captured_at, today, &mut reviews);
-    let ocr_total = receipt.ocr_total();
+    let ocr_total = receipt.ocr_total(qr.as_ref().map(|qr| qr.total));
     let items = receipt.items(ocr_total.as_ref().map(|total| total.row));
     let total = total(qr.as_ref(), ocr_total.as_ref(), &items, &mut reviews);
     let card_last4 = receipt.card_last4();
@@ -194,6 +194,7 @@ struct DateCandidate {
 }
 
 /// The row of the total and its amount.
+#[derive(Clone)]
 struct OcrTotal {
     row: usize,
     amount: Decimal,
@@ -290,23 +291,40 @@ impl<'a> Receipt<'a> {
         })
     }
 
-    /// The total's row: of the rows with a total label and a positive amount, the one with the
-    /// largest amount, the lowest on a tie.
-    fn ocr_total(&self) -> Option<OcrTotal> {
-        self.rows
-            .iter()
-            .enumerate()
-            .filter_map(|(row, text)| {
-                let found = text.trailing_amount()?;
-                let is_total = found.amount > Decimal::ZERO
-                    && self.pack.is_total_label(&NormalizedText::new(found.label));
-                is_total.then_some(OcrTotal {
-                    row,
-                    amount: found.amount,
-                    confidence: text.min_confidence(),
-                })
+    /// The total's row, of the rows with a total label and a positive amount: the one whose
+    /// amount is `qr_total`, else the topmost the items above it add up to, else the one with the
+    /// largest amount, the topmost on a tie.
+    fn ocr_total(&self, qr_total: Option<Decimal>) -> Option<OcrTotal> {
+        // Topmost first: amounts repeated below the total (card slip, tax refund forms) must not
+        // move the end of the items down.
+        let candidates: Vec<OcrTotal> = self.total_rows().collect();
+        qr_total
+            .and_then(|qr_total| candidates.iter().find(|total| total.amount == qr_total))
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .find(|total| adds_up(&self.items(Some(total.row)), total.amount))
             })
-            .max_by_key(|total| (total.amount, total.row))
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .min_by_key(|total| (std::cmp::Reverse(total.amount), total.row))
+            })
+            .cloned()
+    }
+
+    /// The rows with a total label and a positive amount, top to bottom.
+    fn total_rows(&self) -> impl Iterator<Item = OcrTotal> + '_ {
+        self.rows.iter().enumerate().filter_map(|(row, text)| {
+            let found = text.trailing_amount()?;
+            let is_total = found.amount > Decimal::ZERO
+                && self.pack.is_total_label(&NormalizedText::new(found.label));
+            is_total.then_some(OcrTotal {
+                row,
+                amount: found.amount,
+                confidence: text.min_confidence(),
+            })
+        })
     }
 
     /// The rows with an amount above the total's row (none without one), except those labeled
@@ -473,10 +491,8 @@ fn total(
         reviews.push(ReviewReason::MissingTotal);
         return Field::none(FieldSource::Ocr);
     };
-    let sum: Decimal = items.iter().filter_map(|item| item.line_item.amount).sum();
-    let corroborated = !items.is_empty() && (sum - ocr.amount).abs() <= ITEM_SUM_TOLERANCE;
     let confidence = ocr.confidence.unwrap_or(UNKNOWN_OCR_CONFIDENCE);
-    if corroborated {
+    if adds_up(items, ocr.amount) {
         return Field::new(
             ocr.amount,
             FieldSource::Ocr,
@@ -487,6 +503,12 @@ fn total(
         reviews.push(ReviewReason::LowConfidenceTotal);
     }
     Field::new(ocr.amount, FieldSource::Ocr, confidence)
+}
+
+/// Whether there are `items` and they add up to `total`, within [`ITEM_SUM_TOLERANCE`].
+fn adds_up(items: &[ItemRow], total: Decimal) -> bool {
+    let sum: Decimal = items.iter().filter_map(|item| item.line_item.amount).sum();
+    !items.is_empty() && (sum - total).abs() <= ITEM_SUM_TOLERANCE
 }
 
 /// The category: the merchant rule's, else none.

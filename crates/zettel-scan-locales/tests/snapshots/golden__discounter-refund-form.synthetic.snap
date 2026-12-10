@@ -1,0 +1,62 @@
+---
+source: crates/zettel-scan-locales/tests/golden.rs
+assertion_line: 118
+expression: parsed
+---
+{
+  "merchant": {
+    "value": "HOFER KG",
+    "source": "ocr",
+    "confidence": 0.5
+  },
+  "date": {
+    "value": "2026-12-03T09:41:00",
+    "source": "ocr",
+    "confidence": 0.96
+  },
+  "total": {
+    "value": "8.45",
+    "source": "ocr",
+    "confidence": 0.96
+  },
+  "currency": "EUR",
+  "payment": {
+    "value": "cash",
+    "source": "rule",
+    "confidence": 0.8
+  },
+  "card_last4": null,
+  "line_items": [
+    {
+      "text": "100001 Vollmilch 1l",
+      "amount": "1.19"
+    },
+    {
+      "text": "100002 Bio Bergkäse",
+      "amount": "3.49"
+    },
+    {
+      "text": "100003 Kornspitz",
+      "amount": "0.69"
+    },
+    {
+      "text": "100003 Kornspitz",
+      "amount": "0.69"
+    },
+    {
+      "text": "100004 Äpfel 1kg",
+      "amount": "2.39"
+    }
+  ],
+  "vat_breakdown": [],
+  "category": {
+    "value": null,
+    "source": "merchant_map",
+    "confidence": 0.0
+  },
+  "description": "HOFER KG: Bio Bergkäse, Äpfel, Vollmilch",
+  "review_reasons": [
+    "merchant_guess",
+    "no_category"
+  ]
+}

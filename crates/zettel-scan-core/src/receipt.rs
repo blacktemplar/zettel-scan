@@ -81,8 +81,8 @@ pub struct LineItem {
 /// The gross amount paid at one VAT rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VatAmount {
-    /// In percent, e.g. `20` for 20 %.
-    pub rate: Decimal,
+    /// In percent, e.g. `20` for 20 %; `None` if the source does not say which rate.
+    pub rate: Option<Decimal>,
     /// Including VAT.
     pub gross: Decimal,
 }
@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn amounts_serialize_as_strings() {
         let vat = VatAmount {
-            rate: Decimal::from(20),
+            rate: Some(Decimal::from(20)),
             gross: Decimal::from_str("12.34").unwrap(),
         };
 

@@ -119,3 +119,48 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   refine.
 - **`ReceiptQrParser` / `QrReceiptData`** are in `zettel_scan_core::qr`, as in the plan; how the
   pipeline is given the parsers (Phase 4's `LocaleSet`) is left to Phases 3 and 4.
+
+## 2026-12-10: Receipt QR codes (Phase 3)
+
+- **VERIFY, RKSV layout** (Anlage zur RKSV; BMF "Festlegungen zu Detailfragen der RKSV" V1.2):
+  `_<Algorithmuskennzeichen>_<Kassen-ID>_<Belegnummer>_<Beleg-Datum-Uhrzeit>_<Betrag-Satz-Normal>_<Betrag-Satz-Ermaessigt-1>_<Betrag-Satz-Ermaessigt-2>_<Betrag-Satz-Null>_<Betrag-Satz-Besonders>_<Stand-Umsatz-Zaehler-AES256-ICM>_<Zertifikat-Seriennummer>_<Sig-Voriger-Beleg>_<Signaturwert>`,
+  as the plan says. The identifier is `R1-AT<n>` (`AT0` closed systems, `AT1`… trust service
+  providers). Amounts have a comma and two decimals, `0,00` for an unused rate, and are negative on
+  a storno. The turnover counter field holds Base64 `TRA` (`VFJB`) on a training receipt and
+  Base64 `STO` (`U1RP`) on a storno: both confirmed.
+- **VERIFY, RKSV rates: the amount fields are rate slots, not rates.** Nominally Normal 20 %,
+  Ermäßigt-1 10 %, Ermäßigt-2 13 %, Null 0 %, Besonders 19 %. But the BMF let registers book the
+  COVID rate of 5 % (2020-07-01 to 2021-12-31) into Null, Besonders, Ermäßigt-1 or the item's old
+  field, and since 2026-07-01 the 4.9 % food rate goes into Besonders together with the 19 % sales
+  (BMF notice of 2026-03-13 in `BMF-RKSV-Technik/at-registrierkassen-mustercode`). Hence
+  **`VatAmount::rate` became `Option<Decimal>`**: the parser gives the nominal rate only where the
+  slot is unambiguous for the receipt's date, `None` otherwise.
+- **`QrReceiptData` gained `kind`** (`Sale`, `Training`, `Cancellation`; Phase 4 flags the latter
+  two for review) **and `payments`** (cash/non-cash amounts, which the German code has; empty for
+  RKSV). Only non-zero amounts go into `vat`.
+- **The parsers live in `zettel_scan_locales::qr`** (`RksvParser`, …), and
+  `qr::parser(code)` gives a built-in locale's parser; how Phase 4's `LocaleSet` holds them is left
+  to Phase 4. `zettel-scan-locales` now depends on `jiff` and `rust_decimal`.
+- **The RKSV parser is strict:** exactly 13 fields after a leading `_` (so a `_` inside the
+  register id makes the code invalid, as the spec forbids it); identifier `R1-AT<digits>`;
+  date-time exactly `YYYY-MM-DDThh:mm:ss`; amounts exactly `-?digits,dd`; register id, receipt
+  number and certificate non-empty; counter and both signatures non-empty Base64 (either
+  alphabet). The signature is not verified (that needs the certificate or the registered key).
+  Only the QR representation is parsed, not the OCR-code variant (Base32) or the URL variant.
+- **Storno detection is the `STO` marker only;** a cancellation's amounts are negative, so is
+  `total`.
+- **VERIFY, German DSFinV-K code (Anhang I): it has amounts and the payment split, so `de` has
+  a parser** (`DsfinvkParser`). 12 fields separated by `;`: `V0`, register serial,
+  `Kassenbeleg-V1`, process data `<Vorgangstyp>^<gross 19 %>_<7 %>_<10.7 %>_<5.5 %>_<0 %>^<payments>`
+  (payments `<amount>:Bar|Unbar[:<currency>]`, joined by `_`; amounts with a dot and two
+  decimals), transaction number, signature counter, start and end time (ISO 8601 in UTC,
+  `2019-07-10T18:41:04.000Z`, whatever the log time format field says), signature algorithm, log
+  time format, signature, public key. DSFinV-K 3.0 (optional from 2028) brings a new version; to
+  be added then.
+- **German parser choices:** the receipt's date-time is the end time, converted to German time by
+  the EU summer time rule as a POSIX TZ string (`CET-1CEST,M3.5.0,M10.5.0/3`), so `jiff` needs no
+  time zone database. `Vorgangstyp` `Beleg` is a sale, `AVTraining` training, `AVBelegstorno` a
+  cancellation; the others (transfers, orders, aborted receipts, invoices, ..) are not purchases
+  paid at the till and give `None`. The process type ignores case (some registers print
+  `KassenBeleg-V1`). The 19 % and 7 % slots get no rate from 2020-07-01 to 2020-12-31, when they
+  held 16 % and 5 % (not verified which slot each went to).

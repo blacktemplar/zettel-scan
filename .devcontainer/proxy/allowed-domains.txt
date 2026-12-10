@@ -78,6 +78,8 @@ doc.rust-lang.org
 docs.firefly-iii.org
 # the German DSFinV-K specification (receipt QR code format)
 kassensichv.com
+# the ocrs OCR engine's models (scripts/fetch-ocrs-models.sh)
+ocrs-models.s3-accelerate.amazonaws.com
 
 # Zed's JSON/TOML language servers: the schema catalog
 www.schemastore.org

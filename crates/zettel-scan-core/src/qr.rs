@@ -17,10 +17,42 @@ pub trait ReceiptQrParser {
 pub struct QrReceiptData {
     /// When the receipt was issued, in receipt-local time.
     pub datetime: DateTime,
-    /// The gross total.
+    /// The gross total; negative on a cancellation.
     pub total: Decimal,
-    /// The gross amounts per VAT rate.
+    /// The gross amounts per VAT rate, only the non-zero ones.
     pub vat: Vec<VatAmount>,
     /// The cash register's id, stable per shop, if the code has one.
     pub register_id: Option<String>,
+    pub kind: QrReceiptKind,
+    /// How the total was paid; empty if the code does not say.
+    pub payments: Vec<QrPayment>,
+}
+
+/// What kind of transaction a receipt's QR code records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum QrReceiptKind {
+    /// An ordinary sale.
+    Sale,
+    /// A training receipt: nothing was sold.
+    Training,
+    /// A cancellation (storno) of an earlier sale.
+    Cancellation,
+}
+
+/// One payment of a receipt, as its QR code records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QrPayment {
+    pub method: QrPaymentMethod,
+    /// In `currency`.
+    pub amount: Decimal,
+    /// ISO 4217 code; `None` for the receipt's own currency.
+    pub currency: Option<String>,
+}
+
+/// How a payment was made, as far as a QR code tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum QrPaymentMethod {
+    Cash,
+    /// Card or other non-cash payment.
+    NonCash,
 }

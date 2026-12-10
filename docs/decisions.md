@@ -119,3 +119,22 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   refine.
 - **`ReceiptQrParser` / `QrReceiptData`** are in `zettel_scan_core::qr`, as in the plan; how the
   pipeline is given the parsers (Phase 4's `LocaleSet`) is left to Phases 3 and 4.
+
+## 2026-12-10: Receipt QR codes (Phase 3)
+
+- **VERIFY, RKSV layout** (Anlage zur RKSV; BMF "Festlegungen zu Detailfragen der RKSV" V1.2):
+  `_<Algorithmuskennzeichen>_<Kassen-ID>_<Belegnummer>_<Beleg-Datum-Uhrzeit>_<Betrag-Satz-Normal>_<Betrag-Satz-Ermaessigt-1>_<Betrag-Satz-Ermaessigt-2>_<Betrag-Satz-Null>_<Betrag-Satz-Besonders>_<Stand-Umsatz-Zaehler-AES256-ICM>_<Zertifikat-Seriennummer>_<Sig-Voriger-Beleg>_<Signaturwert>`,
+  as the plan says. The identifier is `R1-AT<n>` (`AT0` closed systems, `AT1`… trust service
+  providers). Amounts have a comma and two decimals, `0,00` for an unused rate, and are negative on
+  a storno. The turnover counter field holds Base64 `TRA` (`VFJB`) on a training receipt and
+  Base64 `STO` (`U1RP`) on a storno: both confirmed.
+- **VERIFY, RKSV rates: the amount fields are rate slots, not rates.** Nominally Normal 20 %,
+  Ermäßigt-1 10 %, Ermäßigt-2 13 %, Null 0 %, Besonders 19 %. But the BMF let registers book the
+  COVID rate of 5 % (2020-07-01 to 2021-12-31) into Null, Besonders, Ermäßigt-1 or the item's old
+  field, and since 2026-07-01 the 4.9 % food rate goes into Besonders together with the 19 % sales
+  (BMF notice of 2026-03-13 in `BMF-RKSV-Technik/at-registrierkassen-mustercode`). Hence
+  **`VatAmount::rate` became `Option<Decimal>`**: the parser gives the nominal rate only where the
+  slot is unambiguous for the receipt's date, `None` otherwise.
+- **`QrReceiptData` gained `kind`** (`Sale`, `Training`, `Cancellation`; Phase 4 flags the latter
+  two for review) **and `payments`** (cash/non-cash amounts, which the German code has; empty for
+  RKSV). Only non-zero amounts go into `vat`.

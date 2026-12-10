@@ -39,6 +39,9 @@ Put it into `~/.config/zettel-scan/gh-token` on the host (`initialize.sh` create
 (`ghp_...`), whose `repo` scope cannot be read-only; whether a fine-grained one only reads, it
 cannot tell, so give it no write permission. Without a token, `gh` says so and stops.
 
+`git fetch` uses the same token, since the repository is private; so would `git push`, which only
+the token's *Contents* being read-only prevents.
+
 ## Profiling
 
 `perf` profiles what runs in the container, in user space only. Docker's seccomp profile lets its
@@ -66,8 +69,9 @@ Claude can do anything the user `dev` can do in the container. What it cannot do
   itself are owned by root.
 - **Touch the host beyond the checkout.** Mounted are the checkout, the git repository it belongs
   to (for a worktree, the main repository's `.git`), and volumes. No home directory, no SSH keys, no
-  git credentials (so no `git push`: push from the host), no Docker socket. `git fetch` does work:
-  the image's git config turns GitHub's SSH URLs into HTTPS ones, the only way through the proxy.
+  git credentials but the read-only token (so no `git push`: push from the host), no Docker socket.
+  `git fetch` does work: the image's git config turns GitHub's SSH URLs into HTTPS ones, the only
+  way through the proxy, and has git use that token.
 - **Plant code the host runs by itself.** Read-only: `.git/hooks` and `.git/config` (it can name
   commands, e.g. `core.fsmonitor`), which any git command on the host runs without asking.
   `target/` is a volume of the container, so the host never runs what was built inside.

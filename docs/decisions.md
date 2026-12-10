@@ -414,3 +414,11 @@ default result had no total, no date and no item amount.
   with deposit rows fail it for every engine alike).
 - The fixture format is read by both the golden test and `eval`, each with its own few structs:
   a shared module would put test tooling into a library crate.
+
+## 2026-12-10: What the parser tolerates of real OCR output
+
+Found with `eval` on 16 receipt photos, read by ocrs and PaddleOCR:
+
+- **Amounts:** a tax class letter directly after the amount (`2,99A`, as PaddleOCR reads most
+  Austrian prices) and a `*` directly before it (`*61,40`, a German restaurant's receipt) are
+  accepted.

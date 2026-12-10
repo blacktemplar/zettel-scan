@@ -33,8 +33,9 @@ pub struct TrailingAmount<'a> {
 /// Finds an amount at the end of `line`: 1 to 5 digits, a decimal separator (`,` or `.`, in
 /// any locale: followed by exactly two digits it is no thousands separator), optionally one
 /// space (as OCR reads some fonts), 2 digits, preceded by the start of the line or whitespace. A
-/// minus directly before or after it makes it negative (`-0,50`, `0,50-`); a tax class marker
-/// after it (one uppercase ASCII letter or `*`, after whitespace) is skipped.
+/// minus directly before or after it makes it negative (`-0,50`, `0,50-`); a `*` directly before
+/// it (`*61,40`) and a tax class marker after it (one uppercase ASCII letter or `*`, after
+/// whitespace or not: `2,99 A`, `2,99A`) are skipped.
 ///
 /// Thousands separators are not supported: `1.234,56` yields `None`, not `234,56`.
 pub fn trailing_amount(line: &str) -> Option<TrailingAmount<'_>> {
@@ -67,9 +68,10 @@ static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
         r"(?x)
         (?:^|\s)
         (?<minus_before>-)?
+        \*?
         (?<units>[0-9]{1,5}) [.,] \x20? (?<cents>[0-9]{2})
         (?<minus_after>-)?
-        (?:\s+[A-Z*])?  # tax class marker
+        (?:\s*[A-Z*])?  # tax class marker
         \s*$",
     )
     .expect("the amount pattern is valid")
@@ -155,7 +157,7 @@ mod tests {
 
     #[test]
     fn skips_a_tax_class_marker() {
-        for line in ["Brot 2,99 A", "Brot 2,99 *", "Brot 2,99  B  "] {
+        for line in ["Brot 2,99 A", "Brot 2,99 *", "Brot 2,99  B  ", "Brot 2,99A"] {
             let found = trailing_amount(line).unwrap();
 
             assert_eq!(
@@ -166,6 +168,19 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn skips_a_star_before_the_amount() {
+        let found = trailing_amount("Bar  *61,40").unwrap();
+
+        assert_eq!(
+            found,
+            TrailingAmount {
+                amount: amount("61.40"),
+                label: "Bar"
+            }
+        );
     }
 
     #[test]
@@ -183,7 +198,7 @@ mod tests {
             "Milch 1 49",
             "Milch1,49",
             "Milch 1,49 EUR",
-            "Milch 1,49A",
+            "Milch 1,49AB",
             "Milch ,49",
             "Rabatt -0,50-",
         ] {

@@ -5,9 +5,9 @@ use crate::{
     ocr::{BBox, OcrFragment, OcrResult},
 };
 
-/// A fragment belongs to a row if its vertical extent overlaps the row's by at least this share
-/// of the smaller of its height and the median fragment height.
-const MIN_ROW_OVERLAP: f32 = 0.5;
+/// A fragment belongs to a row if its center is at most this many median fragment heights from
+/// the mean center of the row's fragments.
+const MAX_ROW_DISTANCE: f32 = 0.5;
 
 /// The largest skew tried, as vertical drift in median fragment heights across the image's width.
 const MAX_SKEW: f32 = 1.5;
@@ -74,7 +74,7 @@ impl Row {
 /// Groups `ocr`'s fragments into rows, top to bottom. Fragments with only whitespace are dropped,
 /// the others' texts trimmed.
 ///
-/// Fragments are in one row if their vertical extents overlap enough once the image's skew is
+/// Fragments are in one row if their centers are close enough once the image's skew is
 /// corrected; the skew is estimated from the fragments, up to a drift of about one and a half
 /// lines across the image.
 pub fn rebuild(ocr: &OcrResult) -> Vec<Row> {
@@ -98,15 +98,18 @@ pub fn rebuild(ocr: &OcrResult) -> Vec<Row> {
         .collect();
     fragments.sort_by(|(a, _), (b, _)| a.center().total_cmp(&b.center()));
 
-    let mut groups: Vec<(Extent, Vec<OcrFragment>)> = Vec::new();
+    // The mean center, unlike the extent of the fragments so far, does not grow: a fragment
+    // spanning two lines (two prices read as one box) would stretch an extent into the next line.
+    let max_distance = MAX_ROW_DISTANCE * line_height;
+    let mut groups: Vec<(f32, Vec<OcrFragment>)> = Vec::new();
     for (extent, fragment) in fragments {
-        let min_overlap = MIN_ROW_OVERLAP * fragment.bbox.h.min(line_height);
+        let center = extent.center();
         match groups.last_mut() {
-            Some((row, members)) if row.overlap(&extent) >= min_overlap => {
-                *row = row.union(&extent);
+            Some((sum, members)) if center - *sum / members.len() as f32 <= max_distance => {
+                *sum += center;
                 members.push(fragment);
             }
-            _ => groups.push((extent, vec![fragment])),
+            _ => groups.push((center, vec![fragment])),
         }
     }
     groups
@@ -134,18 +137,6 @@ impl Extent {
 
     fn center(&self) -> f32 {
         (self.top + self.bottom) / 2.0
-    }
-
-    /// The length of the intersection; negative if they are apart.
-    fn overlap(&self, other: &Extent) -> f32 {
-        self.bottom.min(other.bottom) - self.top.max(other.top)
-    }
-
-    fn union(&self, other: &Extent) -> Extent {
-        Extent {
-            top: self.top.min(other.top),
-            bottom: self.bottom.max(other.bottom),
-        }
     }
 }
 

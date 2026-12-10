@@ -422,3 +422,6 @@ Found with `eval` on 16 receipt photos, read by ocrs and PaddleOCR:
 - **Amounts:** a tax class letter directly after the amount (`2,99A`, as PaddleOCR reads most
   Austrian prices) and a `*` directly before it (`*61,40`, a German restaurant's receipt) are
   accepted.
+- **Keywords of five or more characters tolerate one misread or missing character** (`SAMME`,
+  `SMME`, `ENDSUNME`, `PUCKGELD` on the photos), not an extra one, so `SUMMEN` still is no
+  `SUMME`. Shorter keywords (`BAR`, `VISA`, `MWST`) match exactly: one edit is too much of them.

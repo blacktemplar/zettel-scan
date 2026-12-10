@@ -47,6 +47,8 @@ Keywords and receipt text are both normalized before matching:
   `Rueckgeld` and `RUCKGELD` (OCR often loses umlaut dots); `ß` matches `SS`;
 - `0` matches `O`, and `1`, `I` and `l` match each other (OCR confuses them);
 - punctuation and spaces only separate words: `EC KARTE` matches `EC-Karte:`.
+- a keyword word of five or more characters also matches with one character misread or missing
+  (`SUMME` matches `SAMME` and `SMME`, not `SUMMEN`); shorter ones (`BAR`, `MWST`) match exactly;
 - single letters separated by one space each are one word: `BAR` matches `B a r`, printed
   letter-spaced.
 

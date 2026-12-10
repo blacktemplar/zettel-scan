@@ -74,7 +74,7 @@ automatically in their finance backend (first: Firefly III; also: a local JSON-L
 | Snapshot tests | `insta` |
 | Android OCR | Google ML Kit Text Recognition v2 (Latin), via a small Kotlin helper + JNI |
 | iOS OCR | Apple Vision `VNRecognizeTextRequest` via `objc2` crates (**VERIFY** `objc2-vision` availability) |
-| Open-source OCR (optional) | evaluate `ocrs` (pure Rust) — **VERIFY** German umlaut accuracy; otherwise defer |
+| Desktop OCR (development) | `ocrs` (pure Rust), in the CLI and the app's desktop build; German accuracy matters little there, its errors make useful parsing edge cases |
 
 ## 3. Workspace layout
 
@@ -98,6 +98,7 @@ zettel-scan/
 │   │   └── src/backends/       # LedgerBackend trait, jsonl/, firefly/
 │   ├── zettel-scan-locales/        # locale pack data (TOML) + country QR parsers
 │   ├── zettel-scan-qr/             # rqrr-based QR decoding from image bytes (portable)
+│   ├── zettel-scan-ocrs/           # ocrs-based OCR of an image into an OcrResult (desktop, dev)
 │   └── zettel-scan-cli/            # dev tool: run pipeline on fixture JSON/images, print results
 ├── app/                        # Dioxus mobile app (Android + iOS)
 │   ├── src/
@@ -411,6 +412,16 @@ finds it → update applies) using scripted I/O; Firefly error paths (401, 422 w
 are tested; generated Firefly requests are snapshot-tested.
 
 ### Phase 7 — CLI dev tool (`zettel-scan-cli`)
+- `zettel-scan-ocrs`: OCR of an image with `ocrs` into an `OcrResult` (engine `"ocrs"`), so a
+  photo can be processed on a desktop without a phone. Maps ocrs's text lines/words and their
+  boxes to `OcrFragment`s (**VERIFY** what granularity and confidence ocrs gives). The model files
+  are not committed: the CLI takes their directory (`--models`, default a cache dir) and
+  `scripts/fetch-ocrs-models.sh` downloads them (its host must be in the dev container's proxy
+  allow-list). Poor German accuracy is acceptable: it is a development engine.
+- `zettel-scan-cli ocr <image>` → prints the `OcrResult` JSON (to save as
+  `fixtures/ocr/<name>.ocrs.json`).
+- `zettel-scan-cli scan <image> [--config cfg.toml] [--book --backend <jsonl|firefly> [--dry-run]]`
+  → OCR + QR decoding of the image, then parse (and book): the whole flow from a photo.
 - `zettel-scan-cli parse <ocr.json> [--qr <payload>] [--config cfg.toml]` → prints `ParsedReceipt`.
 - `zettel-scan-cli eval fixtures/` → per-field accuracy table across all fixtures and engines
   (this is the engine comparison tool).
@@ -419,7 +430,8 @@ are tested; generated Firefly requests are snapshot-tested.
   `--dry-run` executes them (`reqwest` / `std::fs`, CLI only — keeps core sans-IO). Useful for
   testing against a real Firefly or a local JSONL file.
 
-**Done when:** `eval` runs on fixtures and prints a table.
+**Done when:** `eval` runs on fixtures and prints a table; `scan` on a photo of a receipt prints
+a `ParsedReceipt`.
 
 ### Phase 8 — Dioxus app shell (platform-independent parts)
 - Screens:
@@ -446,7 +458,8 @@ are tested; generated Firefly requests are snapshot-tested.
 - Corrections in Review are appended to the local training store so the classifier learns;
   retrain on demand / weekly; store the model bytes in app storage (independent of backend).
 - On desktop builds (`dx serve --platform desktop`) use a **`FixtureOcr`** engine that loads JSON
-  from `fixtures/ocr/` — lets the UI be developed without a phone.
+  from `fixtures/ocr/` — lets the UI be developed without a phone — and the `ocrs` engine
+  (`zettel-scan-ocrs`) for real photos.
 
 **Done when:** desktop build runs the full flow end-to-end using `FixtureOcr`, once with the
 JSONL backend and once against a real or demo Firefly instance.

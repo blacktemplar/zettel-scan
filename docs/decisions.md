@@ -300,3 +300,31 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   Android 10, iOS 11, hardening 12. Earlier entries here keep the numbers of their time.
 - The optional `training_examples()` import flow in the Firefly backend is dropped; it pointed to
   the classifier phase, which no longer has it.
+
+## 2026-12-10: Receipts from photos on the desktop (Phase 5)
+
+- **VERIFY ocrs's output:** `ocrs` 0.14 gives text lines, split into words at spaces, with a box
+  per character, and **no confidence**. Its default alphabet is ASCII plus `€`: no umlauts or `ß`.
+  Accepted, as planned for a development engine.
+- **Fragments are words** with their bounding boxes, the finest boxes ocrs gives;
+  `rows::rebuild` joins them into rows. Lines of a single character are dropped as noise, like
+  ocrs's own example does. The confidence is `None`, so every OCR-only total is `LowConfidenceTotal` unless the items
+  add up to it.
+- **`zettel-scan-ocrs`** (`Ocrs::load(models_dir)`, `recognize(&DynamicImage) -> OcrResult`):
+  the models are not committed; `scripts/fetch-ocrs-models.sh` downloads them from ocrs's host
+  (`ocrs-models.s3-accelerate.amazonaws.com`, now in the dev container's allow-list) into the
+  CLI's default directory, `$XDG_CACHE_HOME/zettel-scan/ocrs` (else `~/.cache/zettel-scan/ocrs`).
+  ocrs and its runtime `rten` are optimized in dev builds too (`[profile.dev.package.*]`):
+  unoptimized they take minutes per photo.
+- **`zettel-scan-qr`:** `decode(bytes)` and `decode_image(&DynamicImage)` with `rqrr`, payloads
+  in the order found, undecodable codes left out. Tested on QR codes generated with `qrcode`
+  (dev-dependency).
+- **Images:** `image` with only JPEG and PNG. The CLI turns photos upright by their EXIF
+  orientation before OCR (phones often store them sideways). HEIC (iPhone default) is not read;
+  convert first.
+- **CLI:** `ocr`, `qr`, `parse` (`--qr` repeatable) and `scan`; `parse` and `scan` take
+  `--config` (TOML `Config`; default the packs `at` and `de`) and `--today` (default today in UTC:
+  the CLI has no time zone database, see the jiff features). The photo's time (`captured_at`) is
+  not read yet; that needs an EXIF reader.
+- **Not verified in the session:** a scan of a real photo; the dev container's proxy refused the
+  models' host until restarted.

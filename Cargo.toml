@@ -11,11 +11,20 @@ repository = "https://github.com/blacktemplar/zettel-scan"
 [workspace.dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
+# Only the formats phone cameras and screenshots give.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 insta = { version = "1.49.0", features = ["json"] }
 # Only civil (time-zone-less) types are needed; the default features would read the system's time
 # zone database, which is I/O.
 jiff = { version = "1.1.1", default-features = false, features = ["serde", "std"] }
+ocrs = "0.14.0"
+qrcode = { version = "0.15.0", default-features = false, features = ["image"] }
 regex = "1.13.2"
+rqrr = { version = "0.11.0", default-features = false, features = ["img"] }
+# Loads the ocrs models (ONNX); must be the version ocrs uses.
+rten = "0.28.0"
+rten-imageproc = "0.28.0"
+rten-tensor = "0.28.0"
 rust_decimal = "1.43.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -23,4 +32,55 @@ thiserror = "2.0.21"
 toml = "1.2.3"
 zettel-scan-core = { path = "crates/zettel-scan-core", version = "0.1.0" }
 zettel-scan-locales = { path = "crates/zettel-scan-locales", version = "0.1.0" }
+zettel-scan-ocrs = { path = "crates/zettel-scan-ocrs", version = "0.1.0" }
 zettel-scan-qr = { path = "crates/zettel-scan-qr", version = "0.1.0" }
+
+# ocrs is unusably slow unoptimized (minutes per photo), so it, its runtime, the image decoding and
+# processing, and the QR decoding are optimized in dev builds (and tests) too.
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.ocrs]
+opt-level = 3
+
+[profile.dev.package.rqrr]
+opt-level = 3
+
+[profile.dev.package.rten]
+opt-level = 3
+
+[profile.dev.package.rten-base]
+opt-level = 3
+
+[profile.dev.package.rten-gemm]
+opt-level = 3
+
+[profile.dev.package.rten-imageproc]
+opt-level = 3
+
+[profile.dev.package.rten-onnx]
+opt-level = 3
+
+[profile.dev.package.rten-parallel]
+opt-level = 3
+
+[profile.dev.package.rten-sequence]
+opt-level = 3
+
+[profile.dev.package.rten-shape-inference]
+opt-level = 3
+
+[profile.dev.package.rten-simd]
+opt-level = 3
+
+[profile.dev.package.rten-tensor]
+opt-level = 3
+
+[profile.dev.package.rten-vecmath]
+opt-level = 3
+
+[profile.dev.package.zettel-scan-qr]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3

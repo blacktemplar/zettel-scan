@@ -300,3 +300,89 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   Android 10, iOS 11, hardening 12. Earlier entries here keep the numbers of their time.
 - The optional `training_examples()` import flow in the Firefly backend is dropped; it pointed to
   the classifier phase, which no longer has it.
+
+## 2026-12-10: Receipts from photos on the desktop (Phase 5)
+
+- **VERIFY ocrs's output:** `ocrs` 0.14 gives text lines, split into words at spaces, with a box
+  per character, and **no confidence**. Its default alphabet is ASCII plus `€`: no umlauts or `ß`.
+  Accepted, as planned for a development engine.
+- **Fragments are words** with their bounding boxes, the finest boxes ocrs gives;
+  `rows::rebuild` joins them into rows. Lines of a single character are dropped as noise, like
+  ocrs's own example does. The confidence is `None`, so every OCR-only total is `LowConfidenceTotal` unless the items
+  add up to it.
+- **`zettel-scan-ocrs`** (`Ocrs::load(models_dir)`, `recognize(&DynamicImage) -> OcrResult`):
+  the models are not committed; `scripts/fetch-ocrs-models.sh` downloads them from ocrs's host
+  (`ocrs-models.s3-accelerate.amazonaws.com`, now in the dev container's allow-list) into the
+  CLI's default directory, `$XDG_CACHE_HOME/zettel-scan/ocrs` (else `~/.cache/zettel-scan/ocrs`).
+  ocrs and its runtime `rten` are optimized in dev builds too (`[profile.dev.package.*]`):
+  unoptimized they take minutes per photo.
+- **`zettel-scan-qr`:** `decode(bytes)` and `decode_image(&DynamicImage)` with `rqrr`, payloads
+  in the order found, undecodable codes left out. Tested on QR codes generated with `qrcode`
+  (dev-dependency).
+- **Images:** `image` with only JPEG and PNG. The CLI turns photos upright by their EXIF
+  orientation before OCR (phones often store them sideways). HEIC (iPhone default) is not read;
+  convert first.
+- **CLI:** `ocr`, `qr`, `parse` (`--qr` repeatable) and `scan`; `parse` and `scan` take
+  `--config` (TOML `Config`; default the packs `at` and `de`) and `--today` (default today in UTC:
+  the CLI has no time zone database, see the jiff features). The photo's time (`captured_at`) is
+  not read yet; that needs an EXIF reader.
+- **Not verified in the session:** a scan of a real photo; the dev container's proxy refused the
+  models' host until restarted.
+
+## 2026-12-10: QR codes in uneven light
+
+- **Found on a real receipt photo:** rqrr found no code in the whole photo, only in a crop around
+  the code. rqrr thresholds each pixel against a running average over an eighth of the image's
+  width (375 px here), about the size of the code, so light falling off across the code (the
+  shadow of a hand) turns white modules black.
+- **Now** `decode_image` tries rqrr's own preparation first and, if it finds nothing, binarizes
+  itself: each pixel against the mean of a square window around it, a fortieth of the image's
+  longer side (15 to 255 px), and hands rqrr the binary image (`without_preparation`). On the
+  photo this finds the RKSV code in about 0.25 s. Searching windows of the photo with rqrr's own
+  preparation also found it, but only with windows of 750 px (70 of them).
+- **Not solved:** heavily blurred codes (about 6 px per module and a blur of 3 px) are read by
+  neither.
+- `image` and `zettel-scan-qr` are optimized in dev builds too, like ocrs: the tests decode
+  photo-sized images.
+
+## 2026-12-10: ocrs on receipt photos
+
+Measured on one real receipt photo (3000 × 4000, the receipt a third of its width): ocrs's
+default result had no total, no date and no item amount.
+
+- **ocrs resizes the whole image to its detection model's input (600 × 800), ignoring the
+  aspect ratio:** the receipt's text ends up a few pixels high, words are missed or cut (prices
+  lost their `1.`) and boxes are off. Now a first pass at that size only finds the text region
+  (from 2 % to 98 % of the words' left and right edges, so stray detections on the table don't
+  widen it; padded by 5 %); the region is scaled to the model's input width and detected in
+  strips of its input height, overlapping by 100 px, each word kept by the strip whose core holds
+  its center. Recognition still reads the full-resolution image. The model's input size is read
+  from the model. Tiling the whole photo in tiles of the model's size also worked but took 30 s
+  instead of about 4.
+- **The detection threshold is 0.5, not ocrs's 0.2** (`detect_text_pixels`, then ocrs's own steps
+  to boxes): at 0.2 the digits of prices printed directly above each other merge into one box
+  over several lines, which recognition cannot read. On the photo, the item amounts found went
+  from 0 to 5 at 0.2, 11 at 0.35, 13 at 0.5 and 10 at 0.65.
+- With the row and amount fixes above, the photo now gives total, date and payment right and
+  about half of the 23 item amounts; the rest are misread characters in the price column
+  (`1 99`, `Ao 89`), which vary with small changes of the geometry. Good enough for a development
+  engine; not tuned further on one receipt.
+
+## 2026-12-10: ocrs turns photos upright
+
+- **Found on real receipt photos:** two of three were taken sideways (stored landscape, without
+  an EXIF orientation), and ocrs reads horizontal text only: their OCR result was a few garbled
+  words.
+- **The shape of the word boxes does not tell the orientation:** ocrs's first pass squeezes the
+  whole photo to the detection model's size, and on an upright receipt photo turned by 90° the
+  boxes still came out wider than tall.
+- **So `recognize` reads the photo in all four turns with ocrs's own (fast) pass** and keeps the
+  turn whose words read best: the most words of three or more letters, or numbers. On the three
+  photos the right turn scored 145, 56 and 124 against at most 91, 32 and 56 for the others.
+  The full detection (in strips) then runs once, on that turn. The result describes the turned
+  image (its size and boxes). This takes the four first passes on top of the detection, about
+  1 s each.
+- **QR codes:** rqrr reads codes in any rotation. On the third photo (crumpled, faded print, a
+  fold across the code) neither rqrr (with or without the local binarization) nor ZXing's Rust
+  port `rxing` reads it; rqrr did in one of 70 windows of 750 px, by luck of the offset. Not
+  pursued: `rxing` reads nothing rqrr does not here, and would bring `chrono`.

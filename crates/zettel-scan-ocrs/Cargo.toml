@@ -1,0 +1,17 @@
+[package]
+name = "zettel-scan-ocrs"
+description = "OCR of receipt photos with ocrs into zettel-scan's OcrResult (desktop, development)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+image.workspace = true
+ocrs.workspace = true
+regex.workspace = true
+rten.workspace = true
+rten-imageproc.workspace = true
+rten-tensor.workspace = true
+thiserror.workspace = true
+zettel-scan-core.workspace = true

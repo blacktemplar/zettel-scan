@@ -34,8 +34,11 @@ zettel-scan-locales = { path = "crates/zettel-scan-locales", version = "0.1.0" }
 zettel-scan-ocrs = { path = "crates/zettel-scan-ocrs", version = "0.1.0" }
 zettel-scan-qr = { path = "crates/zettel-scan-qr", version = "0.1.0" }
 
-# ocrs is unusably slow unoptimized (minutes per photo), so it, its runtime and the image decoding
-# are optimized in dev builds too.
+# ocrs is unusably slow unoptimized (minutes per photo), so it, its runtime, the image decoding and
+# processing, and the QR decoding are optimized in dev builds (and tests) too.
+[profile.dev.package.image]
+opt-level = 3
+
 [profile.dev.package.ocrs]
 opt-level = 3
 
@@ -73,6 +76,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.rten-vecmath]
+opt-level = 3
+
+[profile.dev.package.zettel-scan-qr]
 opt-level = 3
 
 [profile.dev.package.zune-jpeg]

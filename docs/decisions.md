@@ -328,3 +328,19 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
   not read yet; that needs an EXIF reader.
 - **Not verified in the session:** a scan of a real photo; the dev container's proxy refused the
   models' host until restarted.
+
+## 2026-12-10: QR codes in uneven light
+
+- **Found on a real receipt photo:** rqrr found no code in the whole photo, only in a crop around
+  the code. rqrr thresholds each pixel against a running average over an eighth of the image's
+  width (375 px here), about the size of the code, so light falling off across the code (the
+  shadow of a hand) turns white modules black.
+- **Now** `decode_image` tries rqrr's own preparation first and, if it finds nothing, binarizes
+  itself: each pixel against the mean of a square window around it, a fortieth of the image's
+  longer side (15 to 255 px), and hands rqrr the binary image (`without_preparation`). On the
+  photo this finds the RKSV code in about 0.25 s. Searching windows of the photo with rqrr's own
+  preparation also found it, but only with windows of 750 px (70 of them).
+- **Not solved:** heavily blurred codes (about 6 px per module and a blur of 3 px) are read by
+  neither.
+- `image` and `zettel-scan-qr` are optimized in dev builds too, like ocrs: the tests decode
+  photo-sized images.

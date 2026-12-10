@@ -1,5 +1,8 @@
 //! Amounts printed on receipts.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
@@ -37,57 +40,51 @@ pub struct TrailingAmount<'a> {
 ///
 /// Thousands separators are not supported: `1.234,56` yields `None`, not `234,56`.
 pub fn trailing_amount(line: &str, separator: DecimalSeparator) -> Option<TrailingAmount<'_>> {
-    let mut rest = strip_tax_marker(line.trim_end());
-    let mut negative = false;
-    if let Some(stripped) = rest.strip_suffix('-') {
-        rest = stripped;
-        negative = true;
+    let captures = match separator {
+        DecimalSeparator::Comma => &COMMA_AMOUNT,
+        DecimalSeparator::Dot => &DOT_AMOUNT,
     }
-
-    let (rest, cents) = split_digits_suffix(rest);
-    if cents.len() != 2 {
-        return None;
-    }
-    let rest = rest.strip_suffix(separator.as_char())?;
-    let (mut rest, units) = split_digits_suffix(rest);
-    if !(1..=5).contains(&units.len()) {
-        return None;
-    }
-    if !negative && let Some(stripped) = rest.strip_suffix('-') {
-        rest = stripped;
-        negative = true;
-    }
-    if rest.chars().next_back().is_some_and(|c| !c.is_whitespace()) {
+    .captures(line)?;
+    let minus_before = captures.name("minus_before").is_some();
+    let minus_after = captures.name("minus_after").is_some();
+    if minus_before && minus_after {
         return None;
     }
 
-    let mantissa = digits_value(units) * 100 + digits_value(cents);
-    let mantissa = if negative { -mantissa } else { mantissa };
+    // Not optional in the regex, so present whenever it matched.
+    let (units, cents) = (captures.name("units")?, captures.name("cents")?);
+    let mantissa = digits_value(units.as_str()) * 100 + digits_value(cents.as_str());
+    let mantissa = if minus_before || minus_after {
+        -mantissa
+    } else {
+        mantissa
+    };
+    let start = captures.get(0)?.start();
     Some(TrailingAmount {
         amount: Decimal::new(mantissa, 2),
-        label: rest.trim_end(),
+        label: line[..start].trim_end(),
     })
 }
 
-/// Strips a trailing tax class marker (`" A"`, `" *"`) from `line`, if it has one.
-fn strip_tax_marker(line: &str) -> &str {
-    let mut chars = line.chars().rev();
-    let is_marker = chars
-        .next()
-        .is_some_and(|c| c.is_ascii_uppercase() || c == '*')
-        && chars.next().is_some_and(char::is_whitespace);
-    if is_marker {
-        // The marker is ASCII, so one byte.
-        line[..line.len() - 1].trim_end()
-    } else {
-        line
-    }
-}
+static COMMA_AMOUNT: LazyLock<Regex> = LazyLock::new(|| amount_regex(DecimalSeparator::Comma));
+static DOT_AMOUNT: LazyLock<Regex> = LazyLock::new(|| amount_regex(DecimalSeparator::Dot));
 
-/// Splits `text` into everything before its trailing ASCII digits and those digits.
-fn split_digits_suffix(text: &str) -> (&str, &str) {
-    let digits_start = text.trim_end_matches(|c: char| c.is_ascii_digit()).len();
-    text.split_at(digits_start)
+/// The regex of a trailing amount with `separator`, preceded by the line start or
+/// whitespace, followed by an optional tax class marker. `[0-9]`, not `\d`, which also matches
+/// non-ASCII digits.
+fn amount_regex(separator: DecimalSeparator) -> Regex {
+    let separator = regex::escape(&separator.as_char().to_string());
+    let pattern = format!(
+        r"(?x)
+        (?:^|\s)
+        (?<minus_before>-)?
+        (?<units>[0-9]{{1,5}}) {separator} (?<cents>[0-9]{{2}})
+        (?<minus_after>-)?
+        (?:\s+[A-Z*])?  # tax class marker
+        \s*$"
+    );
+    // Allowed by AGENTS.md: the pattern is a literal and the tests run both separators' regexes.
+    Regex::new(&pattern).expect("the amount pattern is valid")
 }
 
 /// The value of at most 7 ASCII digits.

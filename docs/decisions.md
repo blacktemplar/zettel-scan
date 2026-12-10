@@ -44,13 +44,12 @@ The ground rules from `PLAN.md` §1; later decisions must fit them or change the
 
 ## 2026-12-10: Data types and row reconstruction (Phase 1)
 
-- **Core dependencies:** `serde`, `rust_decimal`, `jiff` (approved by the user); `serde_json` only
-  as a dev-dependency. `jiff` without its default features: those read the system's time zone
-  database (I/O), and receipts need only civil (time-zone-less) date-times.
-- **No `regex` yet:** the trailing amount is found by a small hand-written scanner
-  (`amount::trailing_amount`), since a constant regex needs an `expect()` that `AGENTS.md` rules
-  out in library code. `regex` comes with the locale packs, whose patterns are data and whose
-  errors are real ones.
+- **Core dependencies:** `serde`, `rust_decimal`, `jiff`, `regex` (approved by the user);
+  `serde_json` only as a dev-dependency. `jiff` without its default features: those read the
+  system's time zone database (I/O), and receipts need only civil (time-zone-less) date-times.
+- **The trailing amount is a regex,** compiled once per decimal separator in a `LazyLock` with
+  `expect()`: the user allowed `expect()` on regexes from literal patterns that a test runs (now
+  in `AGENTS.md`), since handling an error that cannot happen would only burden callers.
 - **Amounts in JSON are strings** (`"12.34"`, `rust_decimal`'s serde default), never floats.
 - **`OcrResult::schema_version` is a type** (`SchemaVersion`) that only deserializes from a
   version the crate knows, so an unknown version is rejected while parsing, not later.

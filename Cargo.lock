@@ -1303,6 +1303,7 @@ version = "0.1.0"
 dependencies = [
  "image",
  "ocrs",
+ "regex",
  "rten",
  "rten-imageproc",
  "rten-tensor",

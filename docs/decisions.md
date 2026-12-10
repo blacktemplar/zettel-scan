@@ -367,3 +367,22 @@ default result had no total, no date and no item amount.
   about half of the 23 item amounts; the rest are misread characters in the price column
   (`1 99`, `Ao 89`), which vary with small changes of the geometry. Good enough for a development
   engine; not tuned further on one receipt.
+
+## 2026-12-10: ocrs turns photos upright
+
+- **Found on real receipt photos:** two of three were taken sideways (stored landscape, without
+  an EXIF orientation), and ocrs reads horizontal text only: their OCR result was a few garbled
+  words.
+- **The shape of the word boxes does not tell the orientation:** ocrs's first pass squeezes the
+  whole photo to the detection model's size, and on an upright receipt photo turned by 90° the
+  boxes still came out wider than tall.
+- **So `recognize` reads the photo in all four turns with ocrs's own (fast) pass** and keeps the
+  turn whose words read best: the most words of three or more letters, or numbers. On the three
+  photos the right turn scored 145, 56 and 124 against at most 91, 32 and 56 for the others.
+  The full detection (in strips) then runs once, on that turn. The result describes the turned
+  image (its size and boxes). This takes the four first passes on top of the detection, about
+  1 s each.
+- **QR codes:** rqrr reads codes in any rotation. On the third photo (crumpled, faded print, a
+  fold across the code) neither rqrr (with or without the local binarization) nor ZXing's Rust
+  port `rxing` reads it; rqrr did in one of 70 windows of 750 px, by luck of the offset. Not
+  pursued: `rxing` reads nothing rqrr does not here, and would bring `chrono`.

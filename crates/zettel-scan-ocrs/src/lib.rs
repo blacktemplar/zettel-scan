@@ -4,10 +4,12 @@
 use std::{
     ops::Range,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 use image::{DynamicImage, RgbImage, imageops::FilterType};
 use ocrs::{ImageSource, OcrEngine, OcrEngineParams, OcrInput, TextItem, TextLine};
+use regex::Regex;
 use rten::{Dimension, Model};
 use rten_imageproc::{
     BoundingRect, Point, RetrievalMode, RotatedRect, find_contours, min_area_rect, simplify_polygon,
@@ -105,21 +107,51 @@ impl Ocrs {
     /// Recognizes the text of `image`, one fragment per word, without confidences (`ocrs` gives
     /// none).
     ///
+    /// ocrs reads horizontal text only, so `image` is first turned (by a multiple of 90°) to
+    /// where its text reads best; the result's size and boxes are those of the turned image.
+    ///
     /// # Errors
     ///
     /// If `ocrs` fails.
     pub fn recognize(&self, image: &DynamicImage) -> Result<OcrResult, Error> {
-        let rgb = image.to_rgb8();
-        let input = self.prepare(&rgb)?;
-        let words = self.detect_words(image, &input)?;
-        let lines = self.engine.find_text_lines(&input, &words);
-        let lines = self.engine.recognize_text(&input, &lines)?;
+        let mut pass = self.first_pass(image.clone())?;
+        for turn in [Turn::Quarter, Turn::Half, Turn::ThreeQuarters] {
+            let turned = self.first_pass(turn.apply(image))?;
+            // Strictly better only, so that on a tie the photo stays as it is.
+            if turned.score > pass.score {
+                pass = turned;
+            }
+        }
+        let words = self.detect_words(&pass.image, &pass.words)?;
+        let lines = self.engine.find_text_lines(&pass.input, &words);
+        let lines = self.engine.recognize_text(&pass.input, &lines)?;
+        let (width, height) = (pass.image.width(), pass.image.height());
         Ok(OcrResult {
             schema_version: SchemaVersion::CURRENT,
             engine: ENGINE.to_owned(),
-            image_width: rgb.width(),
-            image_height: rgb.height(),
-            fragments: fragments(&lines, rgb.width(), rgb.height()),
+            image_width: width,
+            image_height: height,
+            fragments: fragments(&lines, width, height),
+        })
+    }
+
+    /// Reads `image` with ocrs's own detection: too coarse for the words (see
+    /// [`Ocrs::detect_words`]), but enough to tell where the text is and how well it reads.
+    fn first_pass(&self, image: DynamicImage) -> Result<Pass, Error> {
+        let input = self.prepare(&image.to_rgb8())?;
+        let words = self.engine.detect_words(&input)?;
+        let lines = self.engine.find_text_lines(&input, &words);
+        let texts = self.engine.recognize_text(&input, &lines)?;
+        let score = readability(texts.iter().flatten().flat_map(|line| {
+            line.words()
+                .map(|word| word.to_string())
+                .collect::<Vec<_>>()
+        }));
+        Ok(Pass {
+            image,
+            input,
+            words,
+            score,
         })
     }
 
@@ -128,18 +160,17 @@ impl Ocrs {
         Ok(self.engine.prepare_input(source)?)
     }
 
-    /// The word boxes of `image` (prepared as `input`), in its pixels.
+    /// The word boxes of `image`, in its pixels, given the words `first` of its first pass.
     ///
     /// ocrs resizes the whole image to the detection model's input size, which leaves the text
-    /// of a receipt photo a few pixels high. So a first pass at that size only finds the text
+    /// of a receipt photo a few pixels high. So the first pass at that size only gives the text
     /// region; the words are detected in it, scaled to the model's input width, in strips of the
     /// model's input height.
     fn detect_words(
         &self,
         image: &DynamicImage,
-        input: &OcrInput,
+        first: &[RotatedRect],
     ) -> Result<Vec<RotatedRect>, Error> {
-        let first = self.engine.detect_words(input)?;
         let boxes: Vec<_> = first.iter().map(RotatedRect::bounding_rect).collect();
         let Some(region) = text_region(&boxes, image.width(), image.height()) else {
             return Ok(Vec::new());
@@ -187,6 +218,51 @@ impl Ocrs {
         Ok(words)
     }
 }
+
+/// An image read by [`Ocrs::first_pass`].
+struct Pass {
+    image: DynamicImage,
+    input: OcrInput,
+    /// The word boxes ocrs's own detection found.
+    words: Vec<RotatedRect>,
+    /// The [`readability`] of the words recognized in them.
+    score: usize,
+}
+
+/// How far an image is turned clockwise (not at all is not needed).
+#[derive(Debug, Clone, Copy)]
+enum Turn {
+    Quarter,
+    Half,
+    ThreeQuarters,
+}
+
+impl Turn {
+    fn apply(self, image: &DynamicImage) -> DynamicImage {
+        match self {
+            Turn::Quarter => image.rotate90(),
+            Turn::Half => image.rotate180(),
+            Turn::ThreeQuarters => image.rotate270(),
+        }
+    }
+}
+
+/// How well text reads: the number of its words that look like words or numbers. Text read
+/// upside down or sideways comes out as a mix of letters, digits and punctuation.
+fn readability(words: impl IntoIterator<Item = String>) -> usize {
+    words
+        .into_iter()
+        .filter(|word| CLEAN_WORD.is_match(word))
+        .count()
+}
+
+/// Three or more letters (optionally hyphenated, or followed by a punctuation mark), or a number
+/// (optionally with a decimal part).
+static CLEAN_WORD: LazyLock<Regex> = LazyLock::new(|| {
+    // Allowed by AGENTS.md: the pattern is a literal and the tests run the regex.
+    Regex::new(r"^(?:[A-Za-z]{3,}[.,:]?|[A-Za-z]+-[A-Za-z]+|[0-9]+(?:[.,][0-9]+)?)$")
+        .expect("the clean word pattern is valid")
+});
 
 /// A rectangle of an image, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 image.workspace = true
 ocrs.workspace = true
+regex.workspace = true
 rten.workspace = true
 rten-imageproc.workspace = true
 rten-tensor.workspace = true

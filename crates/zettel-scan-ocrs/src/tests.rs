@@ -196,3 +196,28 @@ fn tiny_regions_are_no_words() {
 
     assert!(word_boxes(mask.view(), TEXT_THRESHOLD).is_empty());
 }
+
+// Orientation
+
+fn words(text: &str) -> Vec<String> {
+    text.split_whitespace().map(str::to_owned).collect()
+}
+
+#[test]
+fn words_and_numbers_read_well() {
+    assert_eq!(
+        readability(words(
+            "ZEWA SIMPLY SOFT 7.99 Bio-Topfenauf 2,49 Datum: 112583"
+        )),
+        8
+    );
+}
+
+#[test]
+fn text_reads_better_than_its_upside_down_reading() {
+    // A receipt's rows and how ocrs read them upside down.
+    let upright = words("ZEWA SIMPLY SOFT C 7.99 Datum: 28.02.2026 Zeit: 13:58");
+    let upside_down = words("66'L O LJOS AldWIS VMHZ 8S:El :4!aZ 9Z0Z'Z0'8Z :wnlpQ");
+
+    assert!(readability(upright) > readability(upside_down));
+}

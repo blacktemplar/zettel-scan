@@ -79,6 +79,9 @@ opt-level = 3
 [profile.dev.package.rten-vecmath]
 opt-level = 3
 
+[profile.dev.package.zettel-scan-paddle]
+opt-level = 3
+
 [profile.dev.package.zettel-scan-qr]
 opt-level = 3
 

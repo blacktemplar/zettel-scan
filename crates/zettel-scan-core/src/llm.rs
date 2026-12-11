@@ -390,6 +390,27 @@ struct Completion {
     choices: Vec<Choice>,
 }
 
+/// How many tokens a request took, as the server counted them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Usage {
+    /// Of the request: instruction, schema and receipt.
+    pub prompt_tokens: u32,
+    /// Of the answer (with any thinking).
+    pub completion_tokens: u32,
+}
+
+#[derive(Deserialize)]
+struct UsageOnly {
+    usage: Usage,
+}
+
+/// The token counts of `response`, if it is a chat completion that has them.
+pub fn usage(response: &HttpResponse) -> Option<Usage> {
+    serde_json::from_slice::<UsageOnly>(&response.body)
+        .ok()
+        .map(|only| only.usage)
+}
+
 #[derive(Deserialize)]
 struct Choice {
     message: Message,

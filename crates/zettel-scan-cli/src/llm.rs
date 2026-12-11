@@ -10,7 +10,7 @@ use anyhow::{Context, bail};
 use clap::{Args, ValueEnum};
 use zettel_scan_core::{
     http::{HttpRequest, HttpResponse, Method},
-    llm::{self, Hints, LlmAnswer, LlmConfig, OutputMode},
+    llm::{self, Hints, LlmAnswer, LlmConfig, OutputMode, Usage},
 };
 
 /// The environment variable holding the LLM API's key, if it needs one.
@@ -59,6 +59,27 @@ impl From<Output> for OutputMode {
             Output::JsonSchema => OutputMode::JsonSchema,
             Output::JsonObject => OutputMode::JsonObject,
             Output::Prompt => OutputMode::Prompt,
+        }
+    }
+}
+
+/// What an LLM answered, how long it took, and the tokens it took if the server counted them.
+pub(crate) struct Asked {
+    pub(crate) answer: LlmAnswer,
+    pub(crate) elapsed: Duration,
+    pub(crate) usage: Option<Usage>,
+}
+
+impl Asked {
+    /// The time and tokens, e.g. `12.3 s, 950 + 80 tokens`.
+    pub(crate) fn cost(&self) -> String {
+        let time = format!("{:.1} s", self.elapsed.as_secs_f32());
+        match self.usage {
+            Some(usage) => format!(
+                "{time}, {} + {} tokens",
+                usage.prompt_tokens, usage.completion_tokens
+            ),
+            None => time,
         }
     }
 }
@@ -119,15 +140,19 @@ impl LlmArgs {
 }
 
 impl Llm {
-    /// The model's answer for the receipt `text`, and how long it took.
-    pub(crate) fn ask(&self, text: &str, hints: &Hints) -> anyhow::Result<(LlmAnswer, Duration)> {
+    /// The model's answer for the receipt `text`, how long it took and the tokens it took.
+    pub(crate) fn ask(&self, text: &str, hints: &Hints) -> anyhow::Result<Asked> {
         let request = llm::request(&self.config, self.api_key.as_deref(), text, hints);
         let start = Instant::now();
         let response = self.send(&request)?;
         let elapsed = start.elapsed();
         let answer = llm::answer(&response)
             .with_context(|| format!("reading the answer of {}", self.config.model))?;
-        Ok((answer, elapsed))
+        Ok(Asked {
+            answer,
+            elapsed,
+            usage: llm::usage(&response),
+        })
     }
 
     fn send(&self, request: &HttpRequest) -> anyhow::Result<HttpResponse> {
@@ -170,12 +195,12 @@ pub(crate) fn check(mut llm: Llm, hints: &Hints) -> anyhow::Result<()> {
             .map(|value| value.get_name().to_owned())
             .unwrap_or_default();
         match llm.ask(CHECK_RECEIPT, hints) {
-            Ok((answer, elapsed)) => {
-                let right = answer.total.as_deref() == Some("1,49");
+            Ok(asked) => {
+                let right = asked.answer.total.as_deref() == Some("1,49");
                 println!(
-                    "{name:12} answered in {:.1} s, total {:?}{}",
-                    elapsed.as_secs_f32(),
-                    answer.total.unwrap_or_default(),
+                    "{name:12} answered in {}, total {:?}{}",
+                    asked.cost(),
+                    asked.answer.total.clone().unwrap_or_default(),
                     if right { "" } else { " (expected \"1,49\")" }
                 );
                 working.push(name);

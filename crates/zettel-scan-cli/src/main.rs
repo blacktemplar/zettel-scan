@@ -314,9 +314,9 @@ fn report(
         println!("{payload}");
     }
     let text = receipt_text(&rows::rebuild(&input.ocr));
-    let (answer, time) = llm.ask(&text, hints)?;
-    println!("== LLM ({}, {:.1} s)", llm.config.model, time.as_secs_f32());
-    print_json(&answer)?;
+    let asked = llm.ask(&text, hints)?;
+    println!("== LLM ({}, {})", llm.config.model, asked.cost());
+    print_json(&asked.answer)?;
     println!("== Rules");
     print_json(&parsing.parse(input)?)
 }

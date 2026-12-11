@@ -378,3 +378,26 @@ fn reports_a_response_that_is_no_completion() {
 fn readable_format_of_a_strtime_format() {
     assert_eq!(readable_format("%d.%m.%Y %H:%M:%S"), "DD.MM.YYYY hh:mm:ss");
 }
+
+#[test]
+fn reads_the_token_counts() {
+    let response = HttpResponse {
+        status: 200,
+        body: json!({"choices": [], "usage": {"prompt_tokens": 900, "completion_tokens": 80}})
+            .to_string()
+            .into_bytes(),
+    };
+
+    assert_eq!(
+        usage(&response),
+        Some(Usage {
+            prompt_tokens: 900,
+            completion_tokens: 80
+        })
+    );
+}
+
+#[test]
+fn reads_no_token_counts_of_a_response_without() {
+    assert_eq!(usage(&completion("{}")), None);
+}

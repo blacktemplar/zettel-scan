@@ -463,3 +463,13 @@ OCR only (without the QR codes), with the parser of this date; right of 16:
   stacked columns), which matters least.
 - Both models run in rten (ocrs's runtime, pure Rust), which loads ONNX directly; the models come
   from PaddleX (`paddle-model-ecology.bj.bcebos.com`) and are converted to ONNX with `paddle2onnx`.
+- **`zettel-scan-paddle` runs the models in Rust** (rten, which loads ONNX), with RapidOCR's
+  pre- and post-processing (detection at 2000 px, threshold 0.3, box score 0.5, unclip 1.6;
+  recognition 48 px high, greedy CTC; lines below confidence 0.5 dropped). Turning upright:
+  whether lines run across or down from a detection at 960 px, and whether they are upside down
+  from the confidence of the ten widest lines read both ways, instead of four full passes. On the
+  16 photos it reads as well as the Python prototype (merchant 11, date 13, time 12, total 13,
+  payment 13 of 16), in about 3.5 s a photo (release build).
+- `scripts/fetch-paddle-models.sh` converts the models with `paddle2onnx` through `uv`: PaddleX
+  publishes them in Paddle's format only. Its host is slow and drops connections; `curl` retries
+  and resumes.

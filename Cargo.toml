@@ -33,6 +33,7 @@ toml = "1.2.3"
 zettel-scan-core = { path = "crates/zettel-scan-core", version = "0.1.0" }
 zettel-scan-locales = { path = "crates/zettel-scan-locales", version = "0.1.0" }
 zettel-scan-ocrs = { path = "crates/zettel-scan-ocrs", version = "0.1.0" }
+zettel-scan-paddle = { path = "crates/zettel-scan-paddle", version = "0.1.0" }
 zettel-scan-qr = { path = "crates/zettel-scan-qr", version = "0.1.0" }
 
 # ocrs is unusably slow unoptimized (minutes per photo), so it, its runtime, the image decoding and

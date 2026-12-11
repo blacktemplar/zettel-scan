@@ -1269,6 +1269,7 @@ dependencies = [
  "zettel-scan-core",
  "zettel-scan-locales",
  "zettel-scan-ocrs",
+ "zettel-scan-paddle",
  "zettel-scan-qr",
 ]
 

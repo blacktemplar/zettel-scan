@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use image::{DynamicImage, ImageDecoder, ImageReader};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use zettel_scan_core::{
@@ -17,6 +17,7 @@ use zettel_scan_core::{
     rows,
 };
 use zettel_scan_ocrs::Ocrs;
+use zettel_scan_paddle::Paddle;
 
 mod eval;
 
@@ -35,7 +36,7 @@ enum Command {
         /// The OcrResult JSON file.
         path: PathBuf,
     },
-    /// Recognizes the text of a photo with ocrs and prints the OcrResult JSON.
+    /// Recognizes the text of a photo and prints the OcrResult JSON.
     Ocr {
         /// The photo (JPEG or PNG).
         image: PathBuf,
@@ -57,8 +58,7 @@ enum Command {
         #[command(flatten)]
         parsing: Parsing,
     },
-    /// Reads a photo of a receipt (OCR with ocrs, QR codes), parses it and prints the
-    /// ParsedReceipt JSON.
+    /// Reads a photo of a receipt (OCR, QR codes), parses it and prints the ParsedReceipt JSON.
     Scan {
         /// The photo (JPEG or PNG).
         image: PathBuf,
@@ -78,27 +78,69 @@ enum Command {
 
 #[derive(Args)]
 struct Models {
-    /// The directory of the ocrs models (scripts/fetch-ocrs-models.sh downloads them);
-    /// default: $XDG_CACHE_HOME/zettel-scan/ocrs, else ~/.cache/zettel-scan/ocrs.
+    /// The OCR engine.
+    #[arg(long, value_enum, default_value_t = Engine::Paddle)]
+    engine: Engine,
+    /// The directory of the engine's models (scripts/fetch-paddle-models.sh or
+    /// scripts/fetch-ocrs-models.sh downloads them); default: `$XDG_CACHE_HOME/zettel-scan/ENGINE`,
+    /// else `~/.cache/zettel-scan/ENGINE`.
     #[arg(long = "models")]
     dir: Option<PathBuf>,
 }
 
-impl Models {
-    fn load(&self) -> anyhow::Result<Ocrs> {
-        let dir = match &self.dir {
-            Some(dir) => dir.clone(),
-            None => default_models_dir()?,
-        };
-        Ocrs::load(&dir).with_context(|| {
-            format!(
-                "loading the ocrs models from {} (run scripts/fetch-ocrs-models.sh)",
-                dir.display()
-            )
+#[derive(Clone, Copy, ValueEnum)]
+enum Engine {
+    /// PaddleOCR's PP-OCRv5 models.
+    Paddle,
+    /// ocrs: no umlauts, weaker on photos.
+    Ocrs,
+}
+
+impl Engine {
+    fn name(self) -> &'static str {
+        match self {
+            Engine::Paddle => "paddle",
+            Engine::Ocrs => "ocrs",
+        }
+    }
+}
+
+/// An OCR engine with its models loaded.
+enum Reader {
+    Paddle(Box<Paddle>),
+    Ocrs(Ocrs),
+}
+
+impl Reader {
+    fn recognize(&self, image: &DynamicImage) -> anyhow::Result<OcrResult> {
+        Ok(match self {
+            Reader::Paddle(paddle) => paddle.recognize(image)?,
+            Reader::Ocrs(ocrs) => ocrs.recognize(image)?,
         })
     }
 }
 
+impl Models {
+    fn load(&self) -> anyhow::Result<Reader> {
+        let name = self.engine.name();
+        let dir = match &self.dir {
+            Some(dir) => dir.clone(),
+            None => default_models_dir()?.join(name),
+        };
+        let context = || {
+            format!(
+                "loading the {name} models from {} (run scripts/fetch-{name}-models.sh)",
+                dir.display()
+            )
+        };
+        Ok(match self.engine {
+            Engine::Paddle => Reader::Paddle(Box::new(Paddle::load(&dir).with_context(context)?)),
+            Engine::Ocrs => Reader::Ocrs(Ocrs::load(&dir).with_context(context)?),
+        })
+    }
+}
+
+/// The directory of the engines' model directories.
 fn default_models_dir() -> anyhow::Result<PathBuf> {
     let cache = match env::var_os("XDG_CACHE_HOME").filter(|dir| !dir.is_empty()) {
         Some(dir) => PathBuf::from(dir),
@@ -107,7 +149,7 @@ fn default_models_dir() -> anyhow::Result<PathBuf> {
             None => bail!("neither XDG_CACHE_HOME nor HOME is set; pass --models"),
         },
     };
-    Ok(cache.join("zettel-scan").join("ocrs"))
+    Ok(cache.join("zettel-scan"))
 }
 
 #[derive(Args)]
@@ -169,10 +211,10 @@ fn main() -> anyhow::Result<()> {
             models,
             parsing,
         } => {
-            let ocrs = models.load()?;
+            let reader = models.load()?;
             let image = open_image(&image)?;
             let input = ReceiptInput {
-                ocr: ocrs.recognize(&image)?,
+                ocr: reader.recognize(&image)?,
                 qr_payloads: zettel_scan_qr::decode_image(&image),
                 captured_at: None,
             };

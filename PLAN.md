@@ -15,22 +15,33 @@
 A user takes a photo of a shopping receipt on their phone, and a transaction is created
 automatically in their finance backend (first: Firefly III; also: a local JSON-Lines file) with:
 
-- **total**, **date** (reliable: deterministic extraction, no AI guessing)
+- **total**, **date** (from the receipt's QR code where there is one, else read by an LLM from
+  the OCR text and checked against it; uncertain → review)
 - **source account** chosen by payment method (cash / debit card ("Bankomatkarte") / credit card)
 - **merchant** (in Firefly: expense account)
-- **category** (merchant rules, learned from the user's choices on the review screen; no LLM in v1)
+- **category** (merchant rules, learned from the user's choices on the review screen; the LLM may
+  suggest one, which always goes to review)
 - **description** (merchant + short item summary)
 - the **receipt photo attached** to the transaction (Firefly attachments API; file path for JSONL)
 
+**The workflow is asynchronous:** the app only takes the photo and uploads it to the user's own
+`zettel-scan` server. The server reads it (QR code, OCR, LLM; this takes from seconds to minutes
+on a CPU), books it if nothing is doubtful, and notifies the user; a receipt with anything
+doubtful waits on a review list instead. The user sees a summary and can edit any receipt later.
+
 ### Principles
-- **Privacy:** no third-party services. OCR runs on-device (Google ML Kit / Apple Vision, both
-  on-device) or through an open-source engine. A future server is the user's own.
+- **Privacy:** by default no third-party services: OCR and the LLM run on the user's own server
+  (open-source engines and models; no GPU required). The user may point the LLM at any endpoint,
+  also a hosted one (a company's, a provider's); that is discouraged, and the app says what it
+  sends there (§4.5). Photos never leave the user's server.
 - **Generic core, thin platform layers.** All logic lives in a pure Rust library.
 - **Sans-IO core:** the core never does network or file I/O. It returns *descriptions* of HTTP
   requests and consumes responses. Platforms execute them.
-- **Swappable engines:** OCR, QR decoding, and (later) LLM enrichment sit behind traits/JSON contracts.
-- **Locale packs:** country-specific keywords/formats are data (TOML) plus optional parsers, not
-  hard-coded. First pack: `at` (Austria, incl. RKSV QR code). Second: `de`.
+- **Swappable engines:** OCR (`OcrResult` JSON), QR decoding, the LLM (any OpenAI-compatible chat
+  API) and booking backends are pluggable.
+- **The LLM extracts, deterministic code checks:** no hand-written extraction rules per shop or
+  country. QR codes stay the exact source for date and total; the LLM's values are checked against
+  the OCR text, the QR code and each other, and a failed check flags the field for review.
 - **Reliable over clever:** if a safety-critical field (total, date, account) is uncertain,
   flag for review instead of guessing.
 - **Backend-agnostic booking:** Firefly III is the *first* destination, not a built-in assumption.
@@ -38,12 +49,12 @@ automatically in their finance backend (first: Firefly III; also: a local JSON-L
   file is the second.
 
 ### Why the booking backend must be swappable
-1. **The hard part is reading receipts, not storing them.** OCR, QR parsing, locale packs and the
+1. **The hard part is reading receipts, not storing them.** OCR, QR parsing, the extraction and the
    merchant rules are most of the work and most of the value. Tying them to one finance app would
    make that work useless to everyone who doesn't run Firefly.
 2. **Reach and contributors.** Users of other self-hosted tools (Actual Budget, hledger/ledger/
    beancount, plain spreadsheets) can use and improve the receipt logic if they only need to add
-   a small backend. More users → more locale packs and test fixtures → better extraction for all.
+   a small backend. More users → more test fixtures → better extraction for all.
 3. **No lock-in for the user's own data.** Firefly may change its API, or the user may switch apps.
    Receipts already captured, the merchant rules and the training store must survive that.
 4. **A "just store it" mode is useful on its own:** a JSON-Lines/CSV file is the simplest possible
@@ -55,27 +66,26 @@ automatically in their finance backend (first: Firefly III; also: a local JSON-L
    costs little; extracting it afterwards means touching config, UI, merchant rules and booking at once.
 
 ### Non-goals for v1 (but design must keep them possible)
-- Server-side OCR (`RemoteOcr` engine) and background jobs
-- LLM enrichment (category/description/splits)
-- A trained classifier for categories (see Phase 6)
-- Web/WASM build
+- A trained classifier for categories (see Phase 9)
 - Split transactions per item category
+- Extraction without the server (offline on the phone): captures wait in the upload queue instead
 
 ## 2. Tech stack
 
 | Concern | Choice |
 |---|---|
 | Language | Rust (stable, edition 2024; nightly only for rustfmt) |
-| App UI | Dioxus 0.7 (mobile, webview renderer) |
+| App UI | Dioxus 0.7: a web app served by the server first; native Android/iOS builds later |
+| Server | `axum` (**VERIFY** at Phase 8), a job queue, the core's flows executed with `reqwest` |
+| LLM | any OpenAI-compatible chat API (§4.5): llama.cpp's server, Ollama, vLLM, LM Studio, LocalAI, or a hosted one; default: a small model (3–8B) on the user's server, CPU only |
 | Money | `rust_decimal` (never floats) |
 | Dates | `jiff` (`civil::DateTime` for receipt-local times, `fmt::strtime` for parsing). Not `chrono`: unmaintained, see RUSTSEC-2026-0543 |
 | Serialization | `serde`, `serde_json`, `toml` |
 | Regex | `regex` |
-| QR decoding (portable) | `rqrr` + `image` |
+| QR decoding | `rqrr` + `image` on the server; later the phone's document scanner image |
 | Snapshot tests | `insta` |
-| Android OCR | Google ML Kit Text Recognition v2 (Latin), via a small Kotlin helper + JNI |
-| iOS OCR | Apple Vision `VNRecognizeTextRequest` via `objc2` crates (**VERIFY** `objc2-vision` availability) |
-| Desktop OCR (development) | `ocrs` (pure Rust), in the CLI and the app's desktop build; German accuracy matters little there, its errors make useful parsing edge cases |
+| OCR | PaddleOCR's PP-OCRv5 models run by `rten` (`zettel-scan-paddle`), on the server and in the CLI |
+| Capture on phones (later) | the platforms' document scanners (ML Kit Document Scanner, VisionKit): auto capture, cropped and straightened |
 
 ## 3. Workspace layout
 
@@ -99,22 +109,17 @@ zettel-scan/
 │   │   └── src/backends/       # LedgerBackend trait, jsonl/, firefly/
 │   ├── zettel-scan-locales/        # locale pack data (TOML) + country QR parsers
 │   ├── zettel-scan-qr/             # rqrr-based QR decoding from image bytes (portable)
-│   ├── zettel-scan-ocrs/           # ocrs-based OCR of an image into an OcrResult (desktop, dev)
-│   └── zettel-scan-cli/            # dev tool: run pipeline on fixture JSON/images, print results
-├── app/                        # Dioxus mobile app (Android + iOS)
-│   ├── src/
-│   │   ├── main.rs
-│   │   ├── ui/                 # screens: capture, review, settings, queue
-│   │   ├── platform/
-│   │   │   ├── mod.rs          # OcrEngine impl selection via cfg(target_os)
-│   │   │   ├── android.rs      # JNI calls to Kotlin helper
-│   │   │   └── ios.rs          # objc2 calls to Vision
-│   │   ├── io.rs               # executes core IoOps (HTTP via reqwest/rustls, files)
-│   │   └── storage.rs          # settings (incl. merchant rules), secrets, training store, offline queue
-│   └── android-helper/             # Kotlin: MlKitOcr.recognize(path): String (JSON)
+│   ├── zettel-scan-paddle/         # PaddleOCR (rten): an image into an OcrResult
+│   ├── zettel-scan-server/         # axum: uploads, job queue, booking, review list API, notifications
+│   └── zettel-scan-cli/            # dev tool: photo → OCR → LLM → checks, eval, booking
+├── app/                        # Dioxus app: web first (served by the server), native later
+│   └── src/
+│       ├── main.rs
+│       └── ui/                 # screens: capture, receipts (review list), review, settings
 └── fixtures/
     ├── receipts/               # <name>.jpg (optional, may be gitignored for privacy)
     ├── ocr/                    # <name>.<engine>.json  (OcrResult)
+    ├── llm/                    # <name>.<model>.json   (an LLM's recorded answer, for tests)
     └── expected/               # <name>.expected.json  (ground truth)
 ```
 
@@ -124,7 +129,7 @@ zettel-scan/
 ```rust
 pub struct OcrResult {
     pub schema_version: u32,        // start at 1
-    pub engine: String,             // "mlkit", "apple-vision", "ocrs", "remote:<name>"
+    pub engine: String,             // "paddle", "ocrs", "synthetic", ...
     pub image_width: u32,
     pub image_height: u32,
     pub fragments: Vec<OcrFragment>,
@@ -137,7 +142,6 @@ pub struct OcrFragment {
 pub struct BBox { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 ```
 Engines emit **line- or element-level fragments**; the core rebuilds rows itself.
-Apple Vision uses bottom-left origin → convert in the iOS adapter.
 
 ### 4.2 Pipeline input / output
 ```rust
@@ -162,7 +166,7 @@ pub struct ParsedReceipt {
 }
 
 pub struct Field<T> { pub value: Option<T>, pub source: FieldSource, pub confidence: f32 }
-pub enum FieldSource { QrCode, Rule, Ocr, MerchantMap, UserInput, Photo, Enricher(String) }
+pub enum FieldSource { QrCode, Rule, Ocr, Llm, MerchantMap, UserInput, Photo }
 pub enum PaymentMethod { Cash, DebitCard, CreditCard, Unknown }
 ```
 
@@ -170,22 +174,23 @@ pub enum PaymentMethod { Cash, DebitCard, CreditCard, Unknown }
 ```rust
 pub struct Config {
     pub backend: BackendConfig,                    // which LedgerBackend + its settings
-    pub locale_packs: Vec<String>,                 // e.g. ["at", "de"]
+    pub locale_packs: Vec<String>,                 // e.g. ["at", "de"]: QR parsers, hints for the LLM
+    pub llm: LlmConfig,                            // see §4.5 (API key in secret storage)
     pub accounts: AccountMapping,                  // PaymentMethod -> AccountRef
     pub card_last4_map: HashMap<String, AccountRef>, // "1234" -> account (overrides method)
-    pub merchant_map: Vec<MerchantRule>,           // key -> merchant name, category (see Phase 6)
-    pub auto_book: bool,                           // false => always show review screen
+    pub merchant_map: Vec<MerchantRule>,           // key -> merchant name, category (see Phase 9)
+    pub auto_book: bool,                           // false => every receipt waits for review
     pub tag: String,                               // default "receipt-auto" (ignored if unsupported)
 }
 pub enum BackendConfig {
-    Firefly { base_url: String },                  // token in Keystore/Keychain, never here
+    Firefly { base_url: String },                  // token in the server's secret storage, never here
     JsonLines { path: String, photo_dir: Option<String> },
 }
 /// Backend-neutral account reference: backend-specific id plus a display name.
 pub struct AccountRef { pub id: String, pub name: String }
 ```
-Secrets (Firefly token, future backend credentials) are **not** in `Config`; platforms store
-them in Keystore/Keychain.
+Secrets (Firefly token, LLM API key, future backend credentials) are **not** in `Config`; the
+server keeps them in its own secret storage.
 
 ### 4.4 Booking backends
 The core never builds Firefly-specific things outside the Firefly backend module.
@@ -208,7 +213,7 @@ pub struct Capabilities {
     pub categories: CategoryMode,    // Fixed(list from backend) | FreeText | None
     pub accounts: AccountMode,       // FromBackend | FreeText
     pub duplicate_search: bool,
-    pub update: bool,                // needed later for async LLM enrichment
+    pub update: bool,                // edits of booked receipts from the review list
     pub tags: bool,
 }
 
@@ -239,7 +244,49 @@ Methods a backend can't support return a flow that immediately yields an empty r
 `FlowError::Unsupported`; the UI checks `capabilities()` first and hides/adapts features
 (e.g. no attachments → offer "save photo to a folder and store its path/link instead").
 
+### 4.5 LLM endpoint
+The LLM is any server speaking the OpenAI chat completions API (`POST {base_url}/chat/completions`);
+nothing in the code depends on a particular model or server. A user who already runs a model for
+other things points zettel-scan at it.
+```rust
+pub struct LlmConfig {
+    pub base_url: String,             // e.g. "http://localhost:8080/v1", "http://ollama:11434/v1"
+    pub model: String,                // sent as `model`; ignored by single-model servers
+    pub output: OutputMode,           // how the answer's JSON shape is enforced
+    pub temperature: Option<Decimal>, // None: the server's default; 0 recommended
+    pub max_input_chars: Option<u32>, // OCR rows beyond this are cut (small context windows)
+    pub timeout_secs: u32,            // CPU inference is slow; default 300
+    pub prompt: Option<String>,       // overrides the built-in instruction (per model tuning)
+    pub hosted: bool,                 // the user confirmed that receipt text leaves the server
+}
+pub enum OutputMode {
+    JsonSchema, // `response_format: {type: "json_schema", json_schema: ..}` (llama.cpp, vLLM, Ollama, OpenAI)
+    JsonObject, // `response_format: {type: "json_object"}`, the schema in the prompt only
+    Prompt,     // no `response_format`; the schema in the prompt, the JSON taken from the reply text
+}
+```
+- **The schema is always in the prompt too**, and the answer is always validated against it
+  (`serde` with `deny_unknown_fields` relaxed to ignoring extra fields). An answer that does not
+  parse is not an error of the receipt: it waits for review with the reason `LlmAnswerInvalid`
+  and the raw reply kept for debugging. The default mode is `JsonSchema`; a "test connection"
+  button in the settings (and `zettel-scan-cli llm-check`) sends a tiny request in each mode and
+  proposes the strongest that works.
+- **What is sent:** the OCR text (rebuilt rows), the country hints (currency, date order) and the
+  user's category names. Never the photo, the QR code's signature, account names or tokens.
+- **Hosted endpoints:** a `base_url` whose host is not a private address (loopback, RFC 1918,
+  `.local`, a Tailscale/WireGuard range) needs `hosted: true`, set by the user after a warning
+  that receipt text (shops, purchases, card digits) is sent to that provider. Without it, the
+  server refuses to call the endpoint.
+- **API key** (`Authorization: Bearer ..`) optional, in the server's secret storage.
+- **Other APIs** (not OpenAI-compatible) would be a second request builder beside this one; the
+  checks after it do not change. Not planned for v1: every common local server speaks this API.
+- **Recorded answers** are keyed by model: `fixtures/llm/<name>.<model>.json`; `eval --llm-model`
+  compares models, prompts and output modes on the same fixtures.
+
 ## 5. Phases
+
+Phases 0–5 are done. Phase 4's rule-based extraction is replaced by the LLM in Phase 6; its text
+stays below as the record of what was built.
 
 ### Phase 0 — Workspace skeleton
 - Create the workspace and the crates above (empty libs). The dev container, `rustfmt.toml`, the
@@ -363,39 +410,49 @@ fixtures of them before more is built on top.
 ocrs's output to `OcrFragment`s (without models, so the hooks and CI need no download), and
 `zettel-scan-qr` decoding a generated QR code.
 
-### Phase 6 — Merchant rules learned from the review screen
-Categories come from merchant rules, not from a classifier: most receipts are categorized by their
-merchant alone (Billa → groceries), and a user who rarely corrects a category gives a classifier
-too little to learn from. Each new merchant costs the user one choice; every later receipt of it
-is categorized by the rule.
+### Phase 6 — Extraction by an LLM
+Hand-written extraction rules need a new rule for every new layout and OCR quirk. An LLM reads
+the OCR text instead; deterministic code checks what it returns. See `docs/decisions.md`.
 
-- **Rule keys:** besides `register_id` and `pattern`, a rule can be keyed by the merchant's **VAT
-  id** (`ATU12345678`, `DE123456789`), the same for all stores of a chain. The pipeline extracts
-  the VAT id from the receipt's rows (pattern per locale pack) into `ParsedReceipt` and matches
-  rules by VAT id → register id → pattern.
-- **Learning a rule** (core, pure): `Config::remember_merchant(receipt: &ParsedReceipt, merchant,
-  category)` adds a rule, or updates the one that matched, keyed by what identifies the merchant
-  best: the VAT id if found, else a pattern made from the merchant row as recognized (escaped,
-  whitespace-tolerant). Not the register id: it names one till, so it would miss the chain's
-  other stores. The platform stores the changed `Config`.
-- **Training store, kept for later:** every booked receipt appends a `TrainingExample { merchant,
-  items, category, booked_at }` to a local training store (JSON Lines; the core produces the
-  `AppendFile` op, the platform chooses the location). It is backend-independent and costs little;
-  it is the data a later LLM enricher (few-shot examples) or classifier would need.
-- Not now: item keyword rules (category by item text, for mixed shops), a table of known chains
-  shipped with the locale packs (chain → neutral shop type, mapped once to the user's
-  categories), and a trained classifier. Each is added only if real receipts show the need.
+**6a — Developer workflow first:** `zettel-scan-cli scan <photo>` with the LLM, as early as
+possible, so that OCR and LLM can be tried together on real photos: it prints the OCR rows, the
+LLM's answer, the checks and the resulting `ParsedReceipt`, with the time each step took.
+- Core (sans-IO): `llm::request(&LlmConfig, rows, locale hints, categories) -> HttpRequest`: a
+  chat request as in §4.5, with the rebuilt rows as text, a short instruction, the country hints
+  (currency, usual date order) and the JSON schema of the answer (merchant, date, time, total,
+  currency, payment method, card digits, items, suggested category), sent as `OutputMode` says;
+  `llm::answer(&LlmConfig, HttpResponse) -> Result<LlmAnswer, _>`.
+- CLI: executes the request with `reqwest`; `LlmConfig` from the config file, `--llm-url`,
+  `--llm-model`, `--llm-output` to override; `llm-check` to probe an endpoint's output modes.
+- Tested against at least two servers (llama.cpp's server and Ollama) with the same model.
+- A dev container recipe for llama.cpp's server with a small model (model host added to the
+  proxy's allow list), to run the CLI against.
 
-**Done when:** unit tests: a rule learned from a receipt with a VAT id matches another store's
-receipt of the same chain; one learned from a receipt without matches the same merchant row read
-with other spacing; updating a matched rule changes it instead of adding one; a golden fixture
-matches its rule by VAT id.
+**6b — Checks and the new pipeline:** `parse` combines QR data, the LLM's answer and the user's
+rules into a `ParsedReceipt`:
+- date and total from the QR code if read, else the LLM's (`FieldSource::Llm`);
+- checks, each failure a review reason: the total and the date appear in the OCR text; the date
+  is plausible; QR and LLM agree; the items add up to the total; amount paid less change equals
+  the total; the card digits appear in the text;
+- merchant and card rules as now; the LLM's category is a suggestion only (always review).
+- Tests: the checks against recorded answers (`fixtures/llm/<name>.<model>.json`), so that tests
+  never call an LLM.
+
+**6c — Measure, then remove the rules:** `eval` gets the LLM extractor beside the rules and
+compares models and prompts on all fixtures (with timings). Once the LLM is at least as good as
+the rules: delete the rule extraction (total selection, items, payment keywords, merchant guess,
+keyword normalization), shrink the locale packs to country, currency, date order and QR parser,
+and remove `zettel-scan-ocrs`.
+
+**Done when:** `scan <photo>` prints the LLM's extraction with its checks; `eval` compares LLM and
+rules on the private fixtures (results in `docs/decisions.md`); the rule extraction is removed.
 
 ### Phase 7 — Booking backends (sans-IO): trait, JSON-Lines, Firefly
 Implement §4.4. Order matters: **trait + JSON-Lines first, Firefly second**, so the interface is
-shaped by the simple case and Firefly cannot leak into it.
+shaped by the simple case and Firefly cannot leak into it. With automatic booking on the server,
+`find_duplicates` is part of the check before booking.
 
-**6a — Shared plumbing**
+**7a — Shared plumbing**
 - I/O types:
   ```rust
   pub struct HttpRequest { pub method: Method, pub path: String,
@@ -408,7 +465,7 @@ shaped by the simple case and Firefly cannot leak into it.
 - `ParsedReceipt` + user edits → `BookedReceipt` conversion (validates that blocking fields are set).
 - A generic test harness: run any `Flow` against a scripted list of `IoResult`s.
 
-**6b — `JsonLinesBackend`** (module `backends::jsonl`)
+**7b — `JsonLinesBackend`** (module `backends::jsonl`)
 - `book`: one JSON object per line (`BookedReceipt` + generated `BookingId` (UUID/ULID) + schema
   version) via `AppendFile`; if `photo_dir` is set, `WriteBlob` the photo as `<id>.jpg` and store
   the relative path in the record.
@@ -417,7 +474,7 @@ shaped by the simple case and Firefly cannot leak into it.
   referencing the id; readers apply patches in order), tags = true.
 - Also a `zettel-scan-cli export --csv` that turns the JSONL into CSV (spreadsheet users).
 
-**6c — `FireflyBackend`** (module `backends::firefly`)
+**7c — `FireflyBackend`** (module `backends::firefly`)
 - `book` flow:
   1. `POST /api/v1/transactions` — type `withdrawal`, `date`, `amount`, `description`,
      `source_id` (asset account), `destination_name` (merchant → expense account auto-created),
@@ -440,122 +497,107 @@ shaped by the simple case and Firefly cannot leak into it.
   harness usage). Candidate future backends: Actual Budget, hledger/beancount plain-text, Nextcloud
   WebDAV for photos.
 
+**CLI**
+- `scan <photo> --book --backend <jsonl|firefly> [--dry-run]`: the whole flow from a photo;
+  `--dry-run` prints the I/O operations.
+
 **Done when:** both backends pass the same shared contract test suite (book → find_duplicates
 finds it → update applies) using scripted I/O; Firefly error paths (401, 422 with message surfaced)
-are tested; generated Firefly requests are snapshot-tested.
+are tested; generated Firefly requests are snapshot-tested; `scan --book --backend jsonl` on a
+photo appends the receipt to a JSONL file.
 
-### Phase 8 — CLI dev tool (`zettel-scan-cli`)
-Builds on Phase 5's `ocr`, `qr`, `parse` and `scan`.
-- `zettel-scan-cli scan <image> --book --backend <jsonl|firefly> [--dry-run]` → books the parsed
-  receipt: the whole flow from a photo.
-- `zettel-scan-cli eval fixtures/` → per-field accuracy table across all fixtures and engines
-  (this is the engine comparison tool).
-- `zettel-scan-cli book --backend <jsonl|firefly> ... --dry-run` prints the I/O operations; without
-  `--dry-run` executes them (`reqwest` / `std::fs`, CLI only — keeps core sans-IO). Useful for
-  testing against a real Firefly or a local JSONL file.
+### Phase 8 — Server (`zettel-scan-server`)
+- **Upload:** `POST` a photo (authenticated by a token); answers at once with a receipt id.
+- **Job queue** (persistent, survives restarts): QR decoding, OCR, LLM, checks, rules, duplicate
+  check; then, if `auto_book` and no blocking review reason, booking with the photo attached;
+  else the receipt waits on the review list.
+- **Review list API:** the receipts with their state (queued, processing, booked, needs review,
+  failed), fields and review reasons; edit a receipt (booked ones through `LedgerBackend::update`),
+  confirm one waiting for review, retry a failed one.
+- **Notifications** when a receipt is booked or needs review: ntfy (self-hostable; one HTTP
+  request) first, behind a small trait so that others (e-mail, push) can follow.
+- Config and secrets (Firefly token, LLM key) on the server; the CLI's flows reused.
 
-**Done when:** `eval` runs on fixtures and prints a table; `scan --book --backend jsonl` on a photo
-appends the receipt to a JSONL file.
+**Done when:** a photo uploaded with `curl` is booked into a JSONL file (and a test Firefly) and a
+notification is sent; a doubtful one appears on the review list and is booked once confirmed.
 
-### Phase 9 — Dioxus app shell (platform-independent parts)
+### Phase 9 — Merchant rules learned from the review screen
+Categories come from merchant rules, not from a classifier: most receipts are categorized by their
+merchant alone (Billa → groceries), and a user who rarely corrects a category gives a classifier
+too little to learn from. Each new merchant costs the user one choice; every later receipt of it
+is categorized by the rule. The LLM's suggested category saves picking but never books on its own.
+
+- **Rule keys:** a rule can be keyed by the merchant's **VAT id** (`ATU12345678`, `DE123456789`),
+  the same for all stores of a chain, by the QR code's register id, or by the merchant name the
+  LLM read (normalized). Matched in that order.
+- **Learning a rule** (core, pure): `Config::remember_merchant(receipt: &ParsedReceipt, merchant,
+  category)` adds a rule, or updates the one that matched, keyed by what identifies the merchant
+  best: the VAT id if found, else the LLM's merchant name.
+- **Training store, kept for later:** every booked receipt appends a `TrainingExample { merchant,
+  items, category, booked_at }` to a training store on the server (JSON Lines). It is the data
+  few-shot examples for the LLM or a classifier would need.
+
+**Done when:** unit tests: a rule learned from a receipt with a VAT id matches another store's
+receipt of the same chain; one learned from a receipt without matches the same merchant read with
+other spacing or case; updating a matched rule changes it instead of adding one.
+
+### Phase 10 — Web app (Dioxus, served by the server)
 - Screens:
-  - **Capture:** `<input type="file" accept="image/*" capture="environment">`; downscale to
-    ~2000 px long side + JPEG quality ~85 before OCR/upload.
-  - **Review:** shows parsed fields with source badges (QR / rule / guess), editable; booking
-    button. Skipped automatically if `auto_book` and no blocking review reasons (a receipt
-    without category always stops here). The category is a picker of the backend's categories
-    (`CategoryMode::Fixed`) or a text field.
+  - **Capture:** `<input type="file" accept="image/*" capture="environment">`, downscaled to
+    ~2000 px long side + JPEG quality ~85, uploaded; done in seconds. Uploads that fail wait in a
+    local queue (browser storage) and are retried.
+  - **Receipts:** the review list, newest first: a summary per receipt (merchant, total, category,
+    state), those needing review on top. Nothing disappears on a timer.
+  - **Review:** the fields with source badges (QR / LLM / rule), editable, the photo beside them;
+    booking or saving the edit.
     - **Merchant without a rule:** below merchant and category a checkbox, ticked by default,
       "Always use this for {merchant}"; booking saves the rule (`Config::remember_merchant`).
     - **Merchant with a rule, category changed:** a choice "Only this receipt" / "Update the
       rule", both plainly on the screen (nothing on a timer).
-  - **Settings:** backend choice (Firefly / JSON-Lines file) with backend-specific fields
-    (Firefly: URL + token in secure storage, test connection; JSONL: file + photo folder),
-    accounts for cash/debit/credit (picked from the backend if `AccountMode::FromBackend`, typed
-    otherwise), card last-4 mapping, locale packs, auto-book toggle, OCR engine choice.
-    **Merchants:** the list of merchant rules, to rename, change the category or delete.
+  - **Settings:** backend (Firefly URL + token, test connection; JSONL file + photo folder),
+    accounts for cash/debit/credit (from the backend if `AccountMode::FromBackend`), card last-4
+    mapping, locale packs, LLM endpoint (URL, model, output mode with "test connection"; a hosted
+    endpoint only after the warning of §4.5), notifications, auto-book toggle. **Merchants:**
+    the list of merchant rules, to rename, change the category or delete.
   - The UI reads `capabilities()` and adapts: hide attachments/tags/duplicate warnings when
     unsupported; category picker vs free-text field.
-  - **Queue:** pending/failed uploads (offline queue) with retry.
-- `OcrEngine` trait in the app:
-  ```rust
-  #[async_trait(?Send)]
-  pub trait OcrEngine { fn id(&self) -> &str; async fn recognize(&self, image_path: &Path) -> Result<OcrResult>; }
-  pub trait QrEngine  { fn decode(&self, image: &[u8]) -> Vec<String>; }
-  ```
-  Default `QrEngine` = `zettel-scan-qr` (rqrr). Engines are registered in a list so later
-  `RemoteOcr` slots in without UI changes.
-- `io.rs` executes core `IoOp`s: HTTP with `reqwest` + `rustls`, files in app storage.
-- Every booked receipt is appended to the local training store (Phase 6).
-- On desktop builds (`dx serve --platform desktop`) use a **`FixtureOcr`** engine that loads JSON
-  from `fixtures/ocr/` — lets the UI be developed without a phone — and the `ocrs` engine
-  (`zettel-scan-ocrs`) for real photos.
 
-**Done when:** desktop build runs the full flow end-to-end using `FixtureOcr`, once with the
-JSONL backend and once against a real or demo Firefly instance.
+**Done when:** on a phone's browser, a photo is taken and uploaded, its notification arrives, and
+the receipt can be reviewed and edited in the list.
 
-### Phase 10 — Android adapter (ML Kit)
-- `app/android-helper`: Kotlin object `MlKitOcr` with
-  `@JvmStatic fun recognize(context: Context, path: String): String` → runs ML Kit Text
-  Recognition v2 (bundled Latin model, i.e. on-device, no download at runtime; **VERIFY** bundled vs
-  Play-Services-delivered variant and prefer bundled for privacy/offline), returns `OcrResult` JSON
-  (normalize bboxes by image size; emit line-level fragments with confidence where available).
-  Blocks on the ML Kit Task via `Tasks.await` on a background thread.
-- Integrate into the Dioxus-generated Gradle project (dependency + helper sources). Document the
-  exact steps in `docs/android.md`; script it if `dx` regenerates the project (**VERIFY** how
-  Dioxus 0.7 supports custom Gradle dependencies/sources).
-- `platform/android.rs`: call via `jni` crate (get JavaVM/Activity from Dioxus/ndk-context), run off the
-  UI thread, parse JSON into `OcrResult`.
-- Permissions: camera handled by the webview file input; no network permission needed beyond
-  the user's backend (Firefly) access.
+### Phase 11 — Native capture (Android, iOS)
+Only the capture changes; everything else stays the web app's.
+- The platforms' document scanners: ML Kit Document Scanner (Android; needs Google Play services,
+  **VERIFY**) and VisionKit's document camera (iOS): automatic capture, cropped and straightened.
+  QR codes are decoded from the scanned image, which is far easier than from a raw photo.
+- A live QR scan before the photo only if QR codes are still often missed.
 
-**Done when:** on a real Android device, a photo of a receipt produces an `OcrResult`, gets
-parsed, and books a transaction with attachment. Save the produced JSON as a new fixture
-(`<name>.mlkit.json`) — every device test should grow the fixture set.
-
-### Phase 11 — iOS adapter (Apple Vision)
-- `platform/ios.rs`: `VNRecognizeTextRequest` with `recognitionLevel = accurate`,
-  `recognitionLanguages = ["de-DE","en-US"]`, `usesLanguageCorrection = false` (corrections hurt
-  prices/abbreviations — test both). Convert bottom-left normalized boxes to top-left.
-- Use `objc2` framework crates if Vision bindings exist; otherwise a tiny Swift helper with a
-  C ABI (`@_cdecl`) returning JSON — same pattern as Android. Document in `docs/ios.md`.
-- Requires macOS + Xcode; keep the crate compiling on Linux via `cfg(target_os = "ios")`.
-
-**Done when:** same as Phase 10, on an iPhone; fixtures saved as `<name>.apple-vision.json`.
+**Done when:** on a real device, a receipt is scanned, uploaded and booked; its QR code is read
+from the scanned image.
 
 ### Phase 12 — Hardening
-- Offline queue persistence and retry with backoff.
+- Upload queue persistence and retry with backoff, on the phone and on the server.
 - Error UX: backend error messages shown verbatim (e.g. Firefly 422); auth errors → settings.
-- `zettel-scan-cli eval` over all collected fixtures; record per-engine accuracy in `docs/decisions.md`.
-- README with privacy statement (on-device ML Kit/Vision are closed-source but local; no data
-  leaves the device except to the backend the user configured).
+- `zettel-scan-cli eval` over all collected fixtures; record per-model accuracy in `docs/decisions.md`.
+- README with a privacy statement (photos, OCR and the LLM stay on the user's server).
 
 ## 6. Extension points to keep open (do NOT implement in v1)
 
-- **RemoteOcr engine:** implements `OcrEngine` by POSTing the (downscaled) image to the user's
-  server and receiving `OcrResult` JSON. Requires auth token. Because the contract is JSON,
-  the server can run PaddleOCR / GLM-OCR (via Ollama) behind a thin adapter.
-- **Server-side pipeline:** `zettel-scan-core` is pure; a future `zettel-scan-server` crate (axum) can run
-  `parse` + any `LedgerBackend` flow itself with its own I/O executor.
-- **Enricher trait (LLM):**
-  ```rust
-  pub trait Enricher { fn request(&self, r: &ParsedReceipt, rows: &[Row]) -> EnrichRequest;
-                       fn apply(&self, r: &mut ParsedReceipt, resp: EnrichResponse); }
-  ```
-  Results come with `FieldSource::Enricher(name)`. Flow for slow enrichers: book immediately with
-  deterministic fields, then call `LedgerBackend::update` when the enrichment job finishes
-  (backends without `update` capability just keep the first version).
-- **Split transactions** by per-item category (needs item-level categories: item rules or an LLM).
-- **WASM/web build** of the app with an open-source OCR engine.
+- **Split transactions** by per-item category (the LLM can categorize items).
+- **Few-shot examples** for the LLM from the training store (the user's own booked receipts).
+- **Offline extraction on the phone** (a small on-device model) for users without a server.
 - **More backends:** Actual Budget, hledger/beancount plain-text journals, Nextcloud WebDAV as a
   photo store for backends without attachments (record stores the link).
+- **Other LLM APIs** than OpenAI-compatible ones, as a second request builder (§4.5).
 
-Keep these possible by: never putting I/O in core, versioning `OcrResult`, keeping engine
-selection data-driven, and keeping `FieldSource` open-ended.
+Keep these possible by: never putting I/O in core, versioning `OcrResult`, keeping engine and
+model selection data-driven, and keeping `FieldSource` open-ended.
 
 ## 7. Open questions for the user
 1. Firefly version in use (affects API fields)?
 2. Exact asset accounts for cash / debit / credit, and last-4 digits of cards (for the map)?
-3. Should v1 auto-book without review, or always show the review screen first?
+3. Should v1 auto-book without review, or always wait for review first?
 4. Preferred tag name (default `receipt-auto`)?
-5. Where should the JSON-Lines file and photo folder live by default on the phone (app storage vs. a user-visible folder)?
+5. Where should the JSON-Lines file and photo folder live by default on the server?
+6. The server's CPU and RAM (decide the LLM's size)?
+7. Notifications: a self-hosted ntfy, the public ntfy.sh, or something else?

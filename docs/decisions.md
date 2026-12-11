@@ -473,3 +473,35 @@ OCR only (without the QR codes), with the parser of this date; right of 16:
 - `scripts/fetch-paddle-models.sh` converts the models with `paddle2onnx` through `uv`: PaddleX
   publishes them in Paddle's format only. Its host is slow and drops connections; `curl` retries
   and resumes.
+
+## 2026-12-11: An LLM extracts, a server does the work, a web app first
+
+- **An LLM reads the receipt instead of hand-written rules.** Each real photo needed new rules
+  (glued tax markers, fuzzy keywords, totals from paid less change), and the rules only grow; a
+  Spanish receipt would need a pack of its own. A small model (3–8B, CPU only) gets the OCR rows
+  as text and answers in a JSON schema. Deterministic code checks the answer (total and date in
+  the OCR text, QR agreement, items sum, paid less change), and a failed check means review. QR
+  codes stay the exact source of date and total.
+- **No rule-based fallback:** two extractors would double the maintenance. The rules stay frozen
+  until `eval` shows the LLM at least as good on the fixtures, then they are deleted, the locale
+  packs shrink to country, currency, date order and QR parser, and `zettel-scan-ocrs` goes.
+- **Pluggable:** any OpenAI-compatible chat API (llama.cpp's server, Ollama, a hosted one if the
+  user wants). The core builds the request and checks the answer (sans-IO); tests use recorded
+  answers, never a live model.
+- **Asynchronous:** OCR and an LLM on a CPU take seconds to minutes, too long to wait for in the
+  app. The app uploads the photo; the server reads it, books it unless something is doubtful,
+  and notifies the user; doubtful receipts wait on a review list, where booked ones can also be
+  edited. OCR moves from the phone to the server (PaddleOCR), so ML Kit and Vision are not needed.
+- **Web app first** (served by the server, the browser's camera); native apps later only for the
+  platforms' document scanners, which crop and straighten the receipt and make its QR code
+  readable. No live video OCR: it adds complexity for little gain over one good capture.
+- **The LLM's category is only a suggestion:** a receipt with it goes to review; merchant rules
+  learned there categorize later receipts.
+- **The developer workflow comes first:** `zettel-scan-cli scan <photo>` with OCR and LLM,
+  printing each stage and its time, before backends, server or app.
+- **Any OpenAI-compatible endpoint, configured, not coded** (PLAN.md §4.5): users may reuse a model
+  they already host. Servers differ in how they enforce JSON output, so the mode is configurable
+  (`json_schema`, `json_object`, prompt only), the schema is always in the prompt, and the answer
+  is always validated; an invalid answer means review. A hosted (non-private) endpoint is allowed
+  but discouraged: the server calls it only after the user confirmed a warning about what is sent
+  (the OCR text, never the photo).

@@ -35,6 +35,9 @@ pub(crate) struct LlmArgs {
     /// Sent as `temperature`.
     #[arg(long = "llm-temperature")]
     temperature: Option<f32>,
+    /// Asks for the items (slow) instead of a summary of what was bought.
+    #[arg(long = "llm-items")]
+    items: bool,
     /// How long to wait for an answer, in seconds.
     #[arg(long = "llm-timeout", default_value_t = 600)]
     timeout: u64,
@@ -81,6 +84,7 @@ impl LlmArgs {
                 reasoning_effort: None,
                 max_input_chars: None,
                 prompt: None,
+                items: false,
             },
             (None, None) => return Ok(None),
         };
@@ -95,6 +99,9 @@ impl LlmArgs {
         }
         if let Some(effort) = &self.reasoning_effort {
             config.reasoning_effort = Some(effort.clone());
+        }
+        if self.items {
+            config.items = true;
         }
         if let Some(temperature) = self.temperature {
             config.temperature = Some(temperature);

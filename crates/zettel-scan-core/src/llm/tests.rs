@@ -15,6 +15,7 @@ fn config() -> LlmConfig {
         reasoning_effort: None,
         max_input_chars: None,
         prompt: None,
+        items: false,
     }
 }
 
@@ -77,7 +78,7 @@ fn sends_the_schema_as_response_format_in_json_schema_mode() {
 
     let format = &body(&request)["response_format"];
     assert_eq!(format["type"], "json_schema");
-    assert_eq!(format["json_schema"]["schema"], schema(&[]));
+    assert_eq!(format["json_schema"]["schema"], schema(&[], false));
 }
 
 #[test]
@@ -119,7 +120,7 @@ fn puts_the_schema_into_the_prompt_in_every_mode() {
         let request = request(&config, None, "", &Hints::default());
 
         assert!(
-            message(&request, 0).contains(&schema(&[]).to_string()),
+            message(&request, 0).contains(&schema(&[], false).to_string()),
             "{output:?}"
         );
     }
@@ -186,8 +187,33 @@ fn sends_the_api_key_as_bearer_token() {
 }
 
 #[test]
+fn asks_for_a_summary_instead_of_items_by_default() {
+    let request = request(&config(), None, "", &Hints::default());
+
+    let properties = &body(&request)["response_format"]["json_schema"]["schema"]["properties"];
+    assert!(properties.get("summary").is_some());
+    assert!(properties.get("items").is_none());
+    assert!(message(&request, 0).contains(SUMMARY_PROMPT));
+}
+
+#[test]
+fn asks_for_items_if_configured() {
+    let config = LlmConfig {
+        items: true,
+        ..config()
+    };
+
+    let request = request(&config, None, "", &Hints::default());
+
+    let properties = &body(&request)["response_format"]["json_schema"]["schema"]["properties"];
+    assert!(properties.get("items").is_some());
+    assert!(properties.get("summary").is_none());
+    assert!(message(&request, 0).contains(ITEMS_PROMPT));
+}
+
+#[test]
 fn schema_offers_the_categories_or_null() {
-    let schema = schema(&["Groceries".to_owned()]);
+    let schema = schema(&["Groceries".to_owned()], false);
 
     assert_eq!(
         schema["properties"]["category"]["enum"],
@@ -197,23 +223,25 @@ fn schema_offers_the_categories_or_null() {
 
 #[test]
 fn schema_requires_every_property() {
-    let schema = schema(&[]);
+    for items in [false, true] {
+        let schema = schema(&[], items);
 
-    let mut required: Vec<&str> = schema["required"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|name| name.as_str().unwrap())
-        .collect();
-    let mut properties: Vec<&str> = schema["properties"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    required.sort_unstable();
-    properties.sort_unstable();
-    assert_eq!(required, properties);
+        let mut required: Vec<&str> = schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect();
+        let mut properties: Vec<&str> = schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        required.sort_unstable();
+        properties.sort_unstable();
+        assert_eq!(required, properties);
+    }
 }
 
 #[test]

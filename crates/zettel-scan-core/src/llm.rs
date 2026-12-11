@@ -17,18 +17,21 @@ pub const DEFAULT_PROMPT: &str = "\
 You read the OCR text of a photo of a shopping receipt: its rows from top to bottom, with OCR \
 errors (wrong or missing letters, digits read as letters). Extract what is printed on it.
 - merchant: the shop's name as printed at the top; not its address, not the payment processor.
-- vat_id: the shop's VAT identification number (e.g. ATU12345678, DE123456789), if printed.
+- vat_id: the shop's VAT identification number, if printed.
 - date and time of the purchase.
-- total: the amount of the total row (Summe, Gesamt, Total, Endsumme) as printed; null if that \
-row is unreadable.
+- total: the amount of the total row as printed; null if that row is unreadable.
 - amount_given and change: the amount handed over (cash or card) and the change returned, as \
 printed.
-- payment: cash, debit_card (Bankomat, Maestro, girocard, V PAY, debit), credit_card (Visa, \
-Mastercard, Amex, credit), other.
+- payment: cash, debit_card, credit_card, or other.
 - card_last4: the last four digits of the card paid with, if printed.
-- items: the purchased items with their amounts, as printed.
 - category: of the purchase as a whole, one of the categories given, if any fits.
 Copy values as printed; do not compute any. Use null for anything not on the receipt.";
+
+/// The instruction for the items, if [`LlmConfig::items`].
+const ITEMS_PROMPT: &str = "- items: the purchased items with their amounts, as printed.";
+
+/// The instruction for the summary, unless [`LlmConfig::items`].
+const SUMMARY_PROMPT: &str = "- summary: what was bought, in two to five words.";
 
 /// The name of the answer's schema, in a `json_schema` response format.
 const SCHEMA_NAME: &str = "receipt";
@@ -56,6 +59,10 @@ pub struct LlmConfig {
     /// Replaces [`DEFAULT_PROMPT`].
     #[serde(default)]
     pub prompt: Option<String>,
+    /// Whether the model lists the items (slow: the answer gets several times longer); else it
+    /// summarizes what was bought in a few words.
+    #[serde(default)]
+    pub items: bool,
 }
 
 /// How the shape of the answer is enforced. The answer's schema is in the prompt in every mode.
@@ -146,7 +153,7 @@ pub fn request(
             .map_or(text, |(at, _)| &text[..at]),
         None => text,
     };
-    let schema = schema(&hints.categories);
+    let schema = schema(&hints.categories, config.items);
     let mut body = Map::new();
     body.insert("model".to_owned(), json!(config.model));
     body.insert(
@@ -194,6 +201,12 @@ fn system_prompt(config: &LlmConfig, hints: &Hints, schema: &Value) -> String {
         .as_deref()
         .unwrap_or(DEFAULT_PROMPT)
         .to_owned();
+    prompt.push('\n');
+    prompt.push_str(if config.items {
+        ITEMS_PROMPT
+    } else {
+        SUMMARY_PROMPT
+    });
     let list = |values: &[String]| values.join(", ");
     if !hints.countries.is_empty() {
         prompt.push_str(&format!(
@@ -219,31 +232,29 @@ fn system_prompt(config: &LlmConfig, hints: &Hints, schema: &Value) -> String {
     prompt
 }
 
-/// The JSON schema of [`LlmAnswer`], the category one of `categories` (or null; always null if
-/// there are none).
-pub fn schema(categories: &[String]) -> Value {
+/// The JSON schema of [`LlmAnswer`], with `items` or else a `summary`, the category one of
+/// `categories` (or null; always null if there are none).
+pub fn schema(categories: &[String], items: bool) -> Value {
     let text = |description: &str| json!({"type": ["string", "null"], "description": description});
     let mut category: Vec<Value> = categories.iter().map(|name| json!(name)).collect();
     category.push(Value::Null);
-    json!({
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-            "merchant", "vat_id", "date", "time", "total", "amount_given", "change", "currency",
-            "payment", "card_last4", "items", "category",
-        ],
-        "properties": {
-            "merchant": text("the shop's name"),
-            "vat_id": text("the shop's VAT identification number"),
-            "date": text("YYYY-MM-DD"),
-            "time": text("hh:mm"),
-            "total": text("the total, as printed"),
-            "amount_given": text("the amount handed over, as printed"),
-            "change": text("the change returned, as printed"),
-            "currency": text("ISO 4217 code"),
-            "payment": {"enum": ["cash", "debit_card", "credit_card", "other", null]},
-            "card_last4": text("the last four digits of the card"),
-            "items": {
+    let mut properties = json!({
+        "merchant": text("the shop's name"),
+        "vat_id": text("the shop's VAT identification number"),
+        "date": text("YYYY-MM-DD"),
+        "time": text("hh:mm"),
+        "total": text("the total, as printed"),
+        "amount_given": text("the amount handed over, as printed"),
+        "change": text("the change returned, as printed"),
+        "currency": text("ISO 4217 code"),
+        "payment": {"enum": ["cash", "debit_card", "credit_card", "other", null]},
+        "card_last4": text("the last four digits of the card"),
+        "category": {"enum": category},
+    });
+    let (name, value) = if items {
+        (
+            "items",
+            json!({
                 "type": "array",
                 "items": {
                     "type": "object",
@@ -254,9 +265,24 @@ pub fn schema(categories: &[String]) -> Value {
                         "amount": text("as printed"),
                     },
                 },
-            },
-            "category": {"enum": category},
-        },
+            }),
+        )
+    } else {
+        ("summary", text("what was bought, in a few words"))
+    };
+    if let Some(properties) = properties.as_object_mut() {
+        properties.insert(name.to_owned(), value);
+    }
+    let required: Vec<&String> = properties
+        .as_object()
+        .into_iter()
+        .flat_map(Map::keys)
+        .collect();
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": required,
+        "properties": properties,
     })
 }
 
@@ -285,8 +311,12 @@ pub struct LlmAnswer {
     pub payment: Option<PaymentAnswer>,
     #[serde(default)]
     pub card_last4: Option<String>,
+    /// Only if asked for ([`LlmConfig::items`]).
     #[serde(default)]
     pub items: Vec<ItemAnswer>,
+    /// What was bought, in a few words; unless items were asked for.
+    #[serde(default)]
+    pub summary: Option<String>,
     #[serde(default)]
     pub category: Option<String>,
 }

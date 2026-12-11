@@ -438,3 +438,28 @@ Found with `eval` on 16 receipt photos, read by ocrs and PaddleOCR:
   only `Zwischensumme` and `Bar 61,40`). Packs get a `payment.change` list for this. Such a total
   has confidence 0.5, so it goes to review unless the items add up to it. Found on photos whose
   total label a thumb covered.
+
+## 2026-12-11: PaddleOCR instead of ocrs on the desktop (VERIFY)
+
+`eval` on 16 receipt photos (13 shops, sideways and crumpled ones, thumbs, keyboards around them),
+OCR only (without the QR codes), with the parser of this date; right of 16:
+
+| engine | merchant | date | time | total | payment |
+|---|---|---|---|---|---|
+| ocrs | 7 | 4 | 3 | 6 | 12 |
+| PaddleOCR PP-OCRv4 (Chinese/English) | 7 | 10 | 7 | 14 | 13 |
+| PP-OCRv5 mobile detection, Latin recognition | 7 | 13 | 12 | 13 | 13 |
+| the same on the photo cut to the paper | 9 | 13 | 12 | 13 | 13 |
+| PP-OCRv5 server detection (88 MB instead of 5) | 9 | 13 | 12 | 13 | 13 |
+
+- **PP-OCRv5 with the Latin recognition model** (umlauts, `ß`, `€`; confidences per line) is the
+  desktop engine. It keeps the spaces in a line, which v4 dropped (`27.02.202613:49`).
+- **The photo is cut to the paper first:** the largest bright, unsaturated region. Text around the
+  receipt (keyboards, `Logitech`) became the merchant and mixed into rows. Where the paper merges
+  with a white wall, the cut keeps the whole photo, which costs nothing.
+- **The mobile detection model,** since the server one reads no more.
+- What is still wrong: a Spanish receipt and a train ticket (no pack reads them), totals and
+  payments under a thumb, a date with a lost dot. Items add up on few receipts (prices in tightly
+  stacked columns), which matters least.
+- Both models run in rten (ocrs's runtime, pure Rust), which loads ONNX directly; the models come
+  from PaddleX (`paddle-model-ecology.bj.bcebos.com`) and are converted to ONNX with `paddle2onnx`.

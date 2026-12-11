@@ -271,6 +271,13 @@ fn reads_a_two_digit_year_after_formats_with_four() {
 }
 
 #[test]
+fn reads_a_date_with_the_time_glued_to_it() {
+    let receipt = Parse::new().run(ReceiptBuilder::new().line("27.02.202613:4904322112986/2"));
+
+    assert_eq!(receipt.date.value, Some(date(2026, 2, 27).at(13, 49, 0, 0)));
+}
+
+#[test]
 fn prefers_a_plausible_date() {
     let receipt = Parse::new().run(
         ReceiptBuilder::new()
@@ -410,6 +417,72 @@ fn ends_the_items_at_the_total_of_the_qr_code() {
             .iter()
             .any(|reason| matches!(reason, ReviewReason::TotalMismatch { .. }))
     );
+}
+
+#[test]
+fn takes_the_amount_beside_a_total_label_without_one() {
+    for lines in [
+        &["Milch 1,49", "Brot 2,99", "4,48", "SUMME:", "BAR 5,00"][..],
+        &["Milch 1,49", "Brot 2,99", "SUMME:", "4,48", "BAR 5,00"],
+    ] {
+        let receipt = Parse::new().run(ReceiptBuilder::new().lines(lines));
+
+        assert_eq!(receipt.total.value, Some(amount("4.48")), "{lines:?}");
+        let texts: Vec<_> = receipt.line_items.iter().map(|item| &item.text).collect();
+        assert_eq!(texts, ["Milch", "Brot"], "{lines:?}");
+    }
+}
+
+#[test]
+fn takes_no_amount_of_a_labeled_row_beside_a_total_label() {
+    let receipt =
+        Parse::new().run(ReceiptBuilder::new().lines(&["Milch 1,49", "SUMME:", "Gutschein 5,00"]));
+
+    assert_eq!(receipt.total.value, None);
+}
+
+/// A pack whose payment rows name the cash `BAR` and the change `RÜCKGELD`.
+fn change_pack(pack: PackBuilder) -> PackBuilder {
+    pack.set("payment.change", json!(["RÜCKGELD"]))
+}
+
+#[test]
+fn derives_the_total_from_the_payment_without_a_total_row() {
+    for change in ["RÜCKGELD 10,00", "Rückgeld -10,00"] {
+        let receipt = Parse::new()
+            .pack(change_pack)
+            .run(ReceiptBuilder::new().lines(&[
+                "Milch 1,49",
+                "ME: 31,22",
+                "ZAHLUNG BAR 41,22",
+                change,
+            ]));
+
+        assert_eq!(receipt.total.value, Some(amount("31.22")), "{change}");
+        assert_eq!(receipt.total.confidence, PAYMENT_TOTAL_CONFIDENCE);
+        assert!(has(&receipt, &ReviewReason::LowConfidenceTotal));
+        let texts: Vec<_> = receipt.line_items.iter().map(|item| &item.text).collect();
+        assert_eq!(texts, ["Milch"]);
+    }
+}
+
+#[test]
+fn takes_the_payment_as_total_without_change() {
+    let receipt = Parse::new()
+        .pack(change_pack)
+        .run(ReceiptBuilder::new().lines(&["Wasser 4,00", "Zwischensumme 61,40", "Bar 61,40"]));
+
+    assert_eq!(receipt.total.value, Some(amount("61.40")));
+}
+
+#[test]
+fn derives_no_total_from_the_payment_with_a_total_row() {
+    let receipt = Parse::new()
+        .pack(change_pack)
+        .run(ReceiptBuilder::new().lines(&["SUMME 31,22", "BAR 41,22", "RÜCKGELD 10,00"]));
+
+    assert_eq!(receipt.total.value, Some(amount("31.22")));
+    assert_eq!(receipt.total.confidence, 0.95);
 }
 
 #[test]

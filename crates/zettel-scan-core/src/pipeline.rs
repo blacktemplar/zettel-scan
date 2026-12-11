@@ -11,7 +11,7 @@ use rust_decimal::Decimal;
 
 use crate::{
     config::{Config, MerchantKey, MerchantRule},
-    locale::{Locale, LocalePack, LocaleSet, PaymentClass, PaymentMatch},
+    locale::{self, Locale, LocalePack, LocaleSet, PaymentClass, PaymentMatch},
     normalize::NormalizedText,
     qr::{QrPaymentMethod, QrReceiptData, QrReceiptKind},
     receipt::{
@@ -32,6 +32,13 @@ const CORROBORATED_TOTAL_CONFIDENCE: f32 = 0.95;
 
 /// How far the items' sum may be off the total and still corroborate it.
 const ITEM_SUM_TOLERANCE: Decimal = Decimal::from_parts(5, 0, 0, false, 2);
+
+/// The confidence of a total derived from the payment rows: always below
+/// [`MIN_TOTAL_CONFIDENCE`], so that it goes to review unless the items add up to it.
+const PAYMENT_TOTAL_CONFIDENCE: f32 = 0.5;
+
+/// The change is looked for in this many rows after the payment.
+const CHANGE_MAX_ROWS: usize = 3;
 
 /// The confidence of a payment method found by keywords.
 const KEYWORD_PAYMENT_CONFIDENCE: f32 = 0.8;
@@ -132,8 +139,14 @@ fn parse_with(
         Some(QrReceiptKind::Sale) | None => {}
     }
     let date = receipt.date(qr.as_ref(), input.captured_at, today, &mut reviews);
-    let ocr_total = receipt.ocr_total(qr.as_ref().map(|qr| qr.total));
-    let items = receipt.items(ocr_total.as_ref().map(|total| total.row));
+    let ocr_total = receipt
+        .ocr_total(qr.as_ref().map(|qr| qr.total))
+        .or_else(|| receipt.payment_total());
+    let mut items = receipt.items(ocr_total.as_ref().map(|total| total.row));
+    if let Some(total) = ocr_total.as_ref().filter(|total| total.from_payment) {
+        // A row with the total's amount is the total row whose label was not read.
+        items.retain(|item| item.line_item.amount != Some(total.amount));
+    }
     let total = total(qr.as_ref(), ocr_total.as_ref(), &items, &mut reviews);
     let card_last4 = receipt.card_last4();
     let payment = receipt.payment(card_last4.as_ref(), qr.as_ref(), cfg, &mut reviews);
@@ -199,6 +212,8 @@ struct OcrTotal {
     row: usize,
     amount: Decimal,
     confidence: Option<f32>,
+    /// Whether it was derived from the payment rows, not read from a total row.
+    from_payment: bool,
 }
 
 /// A row with an amount above the total.
@@ -274,7 +289,8 @@ impl<'a> Receipt<'a> {
     }
 
     /// The dates in `text`, each read at the start of a word with the first format that reads
-    /// one there. A date without a time gets the time printed after it in `text`, else midnight.
+    /// one there. A date without a time gets the time printed right after it (also without a
+    /// space, `27.02.202613:49`) or later in `text`, else midnight.
     fn dates_in<'t>(&'t self, text: &'t str) -> impl Iterator<Item = DateTime> + 't {
         word_starts(text).filter_map(move |start| {
             let rest = &text[start..];
@@ -285,6 +301,7 @@ impl<'a> Receipt<'a> {
                 .find_map(|format| format.parse_prefix(rest))?;
             let time = printed
                 .time
+                .or_else(|| locale::time_at_start(&rest[len..]))
                 .or_else(|| time_in(&rest[len..]))
                 .unwrap_or(Time::midnight());
             Some(printed.date.to_datetime(time))
@@ -313,18 +330,77 @@ impl<'a> Receipt<'a> {
             .cloned()
     }
 
-    /// The rows with a total label and a positive amount, top to bottom.
+    /// The rows with a total label and a positive amount, top to bottom. A label without an
+    /// amount takes that of the row directly above it, else below it, if that row has nothing
+    /// else (as receipts print a large total half a line above its label); the total's row is
+    /// then the upper of the two.
     fn total_rows(&self) -> impl Iterator<Item = OcrTotal> + '_ {
         self.rows.iter().enumerate().filter_map(|(row, text)| {
-            let found = text.trailing_amount()?;
-            let is_total = found.amount > Decimal::ZERO
-                && self.pack.is_total_label(&NormalizedText::new(found.label));
+            let (amount_row, amount, label) = match text.trailing_amount() {
+                Some(found) => (row, found.amount, found.label),
+                None => {
+                    let (amount_row, amount) = self.lone_amount_beside(row)?;
+                    (amount_row, amount, text.text())
+                }
+            };
+            let is_total =
+                amount > Decimal::ZERO && self.pack.is_total_label(&NormalizedText::new(label));
+            let confidences = [
+                text.min_confidence(),
+                self.rows[amount_row].min_confidence(),
+            ];
             is_total.then_some(OcrTotal {
-                row,
-                amount: found.amount,
-                confidence: text.min_confidence(),
+                row: row.min(amount_row),
+                amount,
+                confidence: confidences.into_iter().flatten().reduce(f32::min),
+                from_payment: false,
             })
         })
+    }
+
+    /// The total of a receipt whose total row was not read, from its payment rows: the first
+    /// positive amount paid (`ZAHLUNG BAR 41,22`) less the change in the [`CHANGE_MAX_ROWS`] rows
+    /// after it (`RÜCKGELD 10,00`), if that leaves a positive amount; with the payment's row and
+    /// [`PAYMENT_TOTAL_CONFIDENCE`].
+    fn payment_total(&self) -> Option<OcrTotal> {
+        let (paid_row, paid) = self.rows.iter().enumerate().find_map(|(row, text)| {
+            let found = text.trailing_amount()?;
+            let is_paid = found.amount > Decimal::ZERO
+                && self
+                    .pack
+                    .is_payment_label(&NormalizedText::new(found.label));
+            is_paid.then_some((row, found.amount))
+        })?;
+        let change = self.rows[paid_row + 1..]
+            .iter()
+            .take(CHANGE_MAX_ROWS)
+            .find_map(|text| {
+                let found = text.trailing_amount()?;
+                self.pack
+                    .is_change_label(&NormalizedText::new(found.label))
+                    // Printed as `-15,01` too.
+                    .then_some(found.amount.abs())
+            })
+            .unwrap_or(Decimal::ZERO);
+        let amount = paid - change;
+        (amount > Decimal::ZERO).then_some(OcrTotal {
+            row: paid_row,
+            amount,
+            confidence: Some(PAYMENT_TOTAL_CONFIDENCE),
+            from_payment: true,
+        })
+    }
+
+    /// The amount of the row directly above `row`, else below it, if that row has nothing else;
+    /// with that row.
+    fn lone_amount_beside(&self, row: usize) -> Option<(usize, Decimal)> {
+        [row.checked_sub(1), Some(row + 1)]
+            .into_iter()
+            .flatten()
+            .find_map(|beside| {
+                let found = self.rows.get(beside)?.trailing_amount()?;
+                found.label.is_empty().then_some((beside, found.amount))
+            })
     }
 
     /// The rows with an amount above the total's row (none without one), except those labeled

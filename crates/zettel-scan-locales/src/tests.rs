@@ -78,6 +78,7 @@ fn austrian_pack_recognizes_total_labels() {
         "Gesamt",
         "BETRAG",
         "HOFER PREIS EUR",
+        "ENDSUMME",
     ] {
         assert!(is_total_label(&at, text), "{text:?}");
     }
@@ -123,6 +124,20 @@ fn austrian_pack_recognizes_payment_methods() {
         (&["Barilla Spaghetti 1,99"], PaymentMatch::NotFound),
     ] {
         assert_eq!(payment(&at, rows), expected, "{rows:?}");
+    }
+}
+
+#[test]
+fn austrian_pack_tells_payment_from_change() {
+    let at = pack("at");
+    let normalized = NormalizedText::new;
+
+    for text in ["ZAHLUNG BAR", "Gegeben Bar", "Gegeben BANKOMAT"] {
+        assert!(at.is_payment_label(&normalized(text)), "{text:?}");
+    }
+    for text in ["RÜCKGELD", "Restgeld EUR", "Zurück (EUR)", "Retour"] {
+        assert!(at.is_change_label(&normalized(text)), "{text:?}");
+        assert!(!at.is_payment_label(&normalized(text)), "{text:?}");
     }
 }
 

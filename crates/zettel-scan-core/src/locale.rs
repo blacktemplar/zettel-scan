@@ -1,7 +1,7 @@
 //! Locale packs: a country's currency, formats and receipt keywords, documented in
 //! `docs/locale-packs.md`.
 
-use std::fmt;
+use std::{fmt, sync::LazyLock};
 
 use jiff::{
     civil::{self, Date, Time},
@@ -29,6 +29,7 @@ pub struct LocalePack {
     item_exclude: Vec<Keyword>,
     merchant_skip: Vec<Regex>,
     cash: Vec<Keyword>,
+    change: Vec<Keyword>,
     debit: Vec<Keyword>,
     credit: Vec<Keyword>,
     card_last4_patterns: Vec<Regex>,
@@ -95,6 +96,20 @@ impl LocalePack {
             (true, false, false) => PaymentMatch::Found(PaymentClass::Cash),
             (false, false, false) => PaymentMatch::NotFound,
         }
+    }
+
+    /// Whether `text` names a payment: it contains a cash, debit or credit keyword, and no change
+    /// keyword (`ZAHLUNG BAR`, `Gegeben Bankomat`; not `Rückgeld`).
+    pub fn is_payment_label(&self, text: &NormalizedText) -> bool {
+        [&self.cash, &self.debit, &self.credit]
+            .into_iter()
+            .any(|keywords| contains_any(text, keywords))
+            && !self.is_change_label(text)
+    }
+
+    /// Whether `text` contains a change keyword (`RÜCKGELD`): its amount is the change given back.
+    pub fn is_change_label(&self, text: &NormalizedText) -> bool {
+        contains_any(text, &self.change)
     }
 
     /// The last four digits of the card printed in `text` (as recognized, not normalized), by the
@@ -197,6 +212,19 @@ pub enum PaymentMatch {
     Ambiguous,
 }
 
+/// The time of day (`13:49`, `9:05`, without seconds) at the start of `text`, whatever follows.
+pub(crate) fn time_at_start(text: &str) -> Option<Time> {
+    let captures = TIME_START.captures(text)?;
+    let number = |name| -> Option<i8> { captures.name(name)?.as_str().parse().ok() };
+    Time::new(number("hour")?, number("minute")?, 0, 0).ok()
+}
+
+static TIME_START: LazyLock<Regex> = LazyLock::new(|| {
+    // Allowed by AGENTS.md: the pattern is a literal and the tests run it.
+    Regex::new(r"^(?<hour>[01]?[0-9]|2[0-3]):(?<minute>[0-5][0-9])")
+        .expect("the time pattern is valid")
+});
+
 /// The earliest year a printed date is read with.
 const MIN_YEAR: i16 = 1000;
 
@@ -220,11 +248,13 @@ impl DateFormat {
 
     /// The date (and time, if the format has one) at the start of `text`, with the length of the
     /// text it was read from; `None` if `text` does not start with a valid date in this format
-    /// or a digit follows it (so `%d.%m.%y` does not read `10.12.2026` as `10.12.20`), or the
+    /// or a digit follows it that does not start a time (so `%d.%m.%y` does not read `10.12.2026`
+    /// as `10.12.20`, but `%d.%m.%Y` reads `27.02.202613:49`, as OCR reads a lost space), or the
     /// year is below 1000 (so `%d.%m.%Y` does not read `27.10.25` as the year 25).
     pub fn parse_prefix(&self, text: &str) -> Option<(PrintedDate, usize)> {
         let (parsed, len) = BrokenDownTime::parse_prefix(&self.format, text).ok()?;
-        if text.get(len..)?.starts_with(|c: char| c.is_ascii_digit()) {
+        let rest = text.get(len..)?;
+        if rest.starts_with(|c: char| c.is_ascii_digit()) && time_at_start(rest).is_none() {
             return None;
         }
         let date = parsed.to_date().ok()?;
@@ -368,6 +398,7 @@ struct RawPack {
 #[serde(deny_unknown_fields)]
 struct RawPayment {
     cash: Vec<String>,
+    change: Vec<String>,
     debit: Vec<String>,
     credit: Vec<String>,
     card_last4_patterns: Vec<String>,
@@ -407,6 +438,7 @@ impl TryFrom<RawPack> for LocalePack {
                 .map(merchant_skip_pattern)
                 .collect::<Result<_, _>>()?,
             cash: keywords("payment.cash", payment.cash)?,
+            change: keywords("payment.change", payment.change)?,
             debit: keywords("payment.debit", payment.debit)?,
             credit: keywords("payment.credit", payment.credit)?,
             card_last4_patterns: payment

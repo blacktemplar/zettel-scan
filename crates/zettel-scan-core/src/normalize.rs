@@ -6,7 +6,7 @@ use std::fmt;
 /// characters OCR confuses folded, words separated by single spaces.
 ///
 /// The folding (after uppercasing, so `ß` becomes `SS`):
-/// - `0` → `O`; `1` and `L` → `I` (OCR confuses `1`, `l` and `I`);
+/// - `0` → `O`; `1` and `L` → `I` (OCR confuses `1`, `l` and `I`); `M` → `N` (and `m` and `n`);
 /// - `Ä`, `Ö`, `Ü` → `A`, `O`, `U`, and so are `AE`, `OE`, `UE` (`RÜCKGELD`, `RUECKGELD` and
 ///   `RUCKGELD`, umlaut dots OCR lost, all match);
 /// - anything not alphanumeric separates words, except that single letters separated by one
@@ -47,17 +47,17 @@ impl NormalizedText {
     }
 
     /// Whether `keyword` occurs as whole words: `BAR` matches `BAR 20,00` but not `BARILLA`, and
-    /// `ZU ZAHLEN` matches `SUMME ZU ZAHLEN`.
+    /// `ZU ZAHLEN` matches `SUMME ZU ZAHLEN`. A keyword word of at least [`FUZZY_MIN_CHARS`]
+    /// characters also matches a word with one of its characters misread or missing (`SUMME`
+    /// matches `SAMME` and `SMME`, not `SUMMEN`).
     pub fn contains(&self, keyword: &Keyword) -> bool {
-        let text = self.0.as_str();
-        let keyword = keyword.0.as_str();
-        // At each word start, rather than at each occurrence: an occurrence starting inside a
-        // word may overlap a whole-word one (`BAR BAR` in `XBAR BAR BAR`).
-        let mut word_starts = std::iter::once(0).chain(text.match_indices(' ').map(|(i, _)| i + 1));
-        word_starts.any(|start| {
-            let rest = &text[start..];
-            rest.strip_prefix(keyword)
-                .is_some_and(|after| after.is_empty() || after.starts_with(' '))
+        let text: Vec<&str> = self.0.split(' ').collect();
+        let keyword: Vec<&str> = keyword.0.split(' ').collect();
+        text.windows(keyword.len()).any(|words| {
+            words
+                .iter()
+                .zip(&keyword)
+                .all(|(word, keyword)| word_matches(word, keyword))
         })
     }
 
@@ -69,6 +69,44 @@ impl NormalizedText {
 impl fmt::Display for NormalizedText {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+/// A keyword word with at least this many characters tolerates one misread or missing one.
+pub const FUZZY_MIN_CHARS: usize = 5;
+
+/// Whether `word` is `keyword`, or, for a long enough keyword, it with one character replaced or
+/// left out.
+fn word_matches(word: &str, keyword: &str) -> bool {
+    if word == keyword {
+        return true;
+    }
+    let (word, keyword): (Vec<char>, Vec<char>) =
+        (word.chars().collect(), keyword.chars().collect());
+    if keyword.len() < FUZZY_MIN_CHARS {
+        return false;
+    }
+    // The characters the two share at the start and, after those, at the end.
+    let prefix = word
+        .iter()
+        .zip(&keyword)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let suffix = word[prefix..]
+        .iter()
+        .rev()
+        .zip(keyword[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let differing = |chars: &[char]| chars.len() - prefix - suffix;
+    match (word.len() + 1).cmp(&keyword.len()) {
+        // One left out.
+        std::cmp::Ordering::Equal => differing(&word) == 0 && differing(&keyword) == 1,
+        // One replaced.
+        std::cmp::Ordering::Greater if word.len() == keyword.len() => {
+            differing(&word) == 1 && differing(&keyword) == 1
+        }
+        _ => false,
     }
 }
 
@@ -95,6 +133,7 @@ fn fold(word: &str) -> String {
         .map(|c| match c {
             '0' => 'O',
             '1' | 'L' => 'I',
+            'M' => 'N',
             'Ä' => 'A',
             'Ö' => 'O',
             'Ü' => 'U',
@@ -134,7 +173,7 @@ mod tests {
 
     #[test]
     fn uppercases() {
-        assert_eq!(normalized("Summe"), "SUMME");
+        assert_eq!(normalized("Summe"), "SUNNE");
     }
 
     #[test]
@@ -145,6 +184,7 @@ mod tests {
     #[test]
     fn folds_digits_ocr_confuses_with_letters() {
         assert_eq!(normalized("0O 1lIL"), "OO IIII");
+        assert_eq!(normalized("Mn"), "NN");
     }
 
     #[test]
@@ -172,14 +212,14 @@ mod tests {
             normalized("G e g e b e n  B a r 20,00"),
             "GEGEBEN BAR 2O OO"
         );
-        assert_eq!(normalized("Summe E U R"), "SUMME EUR");
+        assert_eq!(normalized("Summe E U R"), "SUNNE EUR");
     }
 
     #[test]
     fn keeps_single_letters_apart_from_words_and_digits() {
         assert_eq!(normalized("A 10,0% Netto"), "A IO O NETTO");
         assert_eq!(normalized("V PAY"), "V PAY");
-        assert_eq!(normalized("Milch x 2"), "MIICH X 2");
+        assert_eq!(normalized("Milch x 2"), "NIICH X 2");
     }
 
     #[test]
@@ -211,6 +251,33 @@ mod tests {
         assert!(contains("MASTER-CARD", "MASTER CARD"));
         assert!(!contains("ZAHLEN ZU", "ZU ZAHLEN"));
         assert!(!contains("ZU BEZAHLEN", "ZU ZAHLEN"));
+    }
+
+    #[test]
+    fn matches_a_long_word_with_one_character_misread_or_missing() {
+        assert!(contains("SAMME 43,18", "SUMME"));
+        assert!(contains("SMME 43,18", "SUMME"));
+        assert!(contains("ENDSUNME 34,99", "ENDSUMME"));
+        assert!(contains("PUCKGELD 11,82", "RÜCKGELD"));
+        assert!(contains("Summe zu zahIem", "ZU ZAHLEN"));
+        assert!(contains("Summ 1,00", "SUMME"));
+        assert!(contains("UMME", "SUMME"));
+        assert!(contains("Sunne 17.98", "SUMME"));
+    }
+
+    #[test]
+    fn matches_no_long_word_with_more_wrong_or_an_extra_character() {
+        assert!(!contains("SAMMEL", "SUMME"));
+        assert!(!contains("SUMMEN", "SUMME"));
+        assert!(!contains("SAMMA", "SUMME"));
+        assert!(!contains("SMM", "SUMME"));
+    }
+
+    #[test]
+    fn matches_short_words_exactly() {
+        assert!(!contains("BAP 20,00", "BAR"));
+        assert!(!contains("VIS4", "VISA"));
+        assert!(!contains("MWS", "MWST"));
     }
 
     #[test]

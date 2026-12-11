@@ -23,6 +23,7 @@ merchant_skip = ['\bATU\s?\d{8}\b', '\b(TEL|FAX)\b', '^\s*\d{4}\s+\p{L}']
 
 [payment]
 cash = ["BAR", "GEGEBEN", "RÜCKGELD"]
+change = ["RÜCKGELD", "RESTGELD", "ZURÜCK"]   # label the change given back
 debit = ["BANKOMAT", "MAESTRO"]
 credit = ["VISA", "MASTERCARD"]
 card_last4_patterns = ['\*{2,}\s?(\d{4})', 'X{4,}\s?(\d{4})']
@@ -45,8 +46,10 @@ Keywords and receipt text are both normalized before matching:
 - case is ignored;
 - `Ä`, `AE` and `A` are the same (likewise `Ö`/`OE`/`O`, `Ü`/`UE`/`U`), so `RÜCKGELD` matches
   `Rueckgeld` and `RUCKGELD` (OCR often loses umlaut dots); `ß` matches `SS`;
-- `0` matches `O`, and `1`, `I` and `l` match each other (OCR confuses them);
+- `0` matches `O`, `1`, `I` and `l` match each other, and so do `M` and `N` (OCR confuses them);
 - punctuation and spaces only separate words: `EC KARTE` matches `EC-Karte:`.
+- a keyword word of five or more characters also matches with one character misread or missing
+  (`SUMME` matches `SAMME` and `SMME`, not `SUMMEN`); shorter ones (`BAR`, `MWST`) match exactly;
 - single letters separated by one space each are one word: `BAR` matches `B a r`, printed
   letter-spaced.
 
@@ -62,12 +65,18 @@ digits map to an account. Card keywords win over cash keywords, because card rec
 cash words too (`Gegeben Bankomat`, `Rückgeld 0,00`); so a word that appears on card receipts of
 the country belongs in neither list.
 
+**Total from the payment:** if no total row is read (its label covered or misread), the total
+is the first amount paid (a row with a cash, debit or credit keyword and no `change` keyword:
+`ZAHLUNG BAR 41,22`) less the change in the three rows after it (`RÜCKGELD 10,00`), and goes to
+review.
+
 **Card digits** are searched in the text as recognized (not normalized), case-insensitively; the
 first capture group that took part in the match must be exactly four ASCII digits.
 
 **Dates** must stand at the start of the text tried and must not be followed by a digit. List
 formats with a time before the date-only ones: `%d.%m.%Y` also reads the date of
-`10.12.2026 14:30`, so the first format that matches should be the most complete. A year below 1000
+`10.12.2026 14:30`, so the first format that matches should be the most complete. A date followed by a
+digit is not read, unless a time starts there (`27.02.202613:49`). A year below 1000
 is never read, so `%d.%m.%Y` leaves `27.10.25` to a later `%d.%m.%y`.
 
 **Merchant:** without a rule of the user's merchant map, the merchant is guessed as the first of

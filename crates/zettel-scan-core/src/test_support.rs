@@ -119,6 +119,7 @@ impl PackBuilder {
                 "merchant_skip": [],
                 "payment": {
                     "cash": [],
+                    "change": [],
                     "debit": [],
                     "credit": [],
                     "card_last4_patterns": [],

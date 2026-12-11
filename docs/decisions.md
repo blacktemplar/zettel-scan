@@ -414,3 +414,52 @@ default result had no total, no date and no item amount.
   with deposit rows fail it for every engine alike).
 - The fixture format is read by both the golden test and `eval`, each with its own few structs:
   a shared module would put test tooling into a library crate.
+
+## 2026-12-10: What the parser tolerates of real OCR output
+
+Found with `eval` on 16 receipt photos, read by ocrs and PaddleOCR:
+
+- **Amounts:** a tax class letter directly after the amount (`2,99A`, as PaddleOCR reads most
+  Austrian prices) and a `*` directly before it (`*61,40`, a German restaurant's receipt) are
+  accepted.
+- **Keywords of five or more characters tolerate one misread or missing character** (`SAMME`,
+  `SMME`, `ENDSUNME`, `PUCKGELD` on the photos), not an extra one, so `SUMMEN` still is no
+  `SUMME`. Shorter keywords (`BAR`, `VISA`, `MWST`) match exactly: one edit is too much of them.
+- **A date may be followed by its time without a space** (`27.02.202613:49`, OCR losing the
+  space): a digit after a date still rejects it unless a time starts there, so `%d.%m.%y` still
+  does not read `10.12.2026` as `10.12.20`.
+- **A total label without an amount takes the amount-only row directly above it, else below.**
+  Spar prints the total large, half a line above `SUMME:`, so the two become rows of their own.
+  The total's row, where the items end, is the upper of the two.
+- **`M` and `N` are folded together** for keyword matching, like `1`/`I`/`l`: PaddleOCR read
+  Bipa's `SUMME` as `Sunne`, two characters off. No keyword pair of the packs differs only there.
+- **Without a total row, the total is the amount paid less the change** (`ZAHLUNG BAR 41,22`,
+  `RÜCKGELD 10,00`), or the amount paid alone without a change row (a German restaurant prints
+  only `Zwischensumme` and `Bar 61,40`). Packs get a `payment.change` list for this. Such a total
+  has confidence 0.5, so it goes to review unless the items add up to it. Found on photos whose
+  total label a thumb covered.
+
+## 2026-12-11: PaddleOCR instead of ocrs on the desktop (VERIFY)
+
+`eval` on 16 receipt photos (13 shops, sideways and crumpled ones, thumbs, keyboards around them),
+OCR only (without the QR codes), with the parser of this date; right of 16:
+
+| engine | merchant | date | time | total | payment |
+|---|---|---|---|---|---|
+| ocrs | 7 | 4 | 3 | 6 | 12 |
+| PaddleOCR PP-OCRv4 (Chinese/English) | 7 | 10 | 7 | 14 | 13 |
+| PP-OCRv5 mobile detection, Latin recognition | 7 | 13 | 12 | 13 | 13 |
+| the same on the photo cut to the paper | 9 | 13 | 12 | 13 | 13 |
+| PP-OCRv5 server detection (88 MB instead of 5) | 9 | 13 | 12 | 13 | 13 |
+
+- **PP-OCRv5 with the Latin recognition model** (umlauts, `ß`, `€`; confidences per line) is the
+  desktop engine. It keeps the spaces in a line, which v4 dropped (`27.02.202613:49`).
+- **The photo is cut to the paper first:** the largest bright, unsaturated region. Text around the
+  receipt (keyboards, `Logitech`) became the merchant and mixed into rows. Where the paper merges
+  with a white wall, the cut keeps the whole photo, which costs nothing.
+- **The mobile detection model,** since the server one reads no more.
+- What is still wrong: a Spanish receipt and a train ticket (no pack reads them), totals and
+  payments under a thumb, a date with a lost dot. Items add up on few receipts (prices in tightly
+  stacked columns), which matters least.
+- Both models run in rten (ocrs's runtime, pure Rust), which loads ONNX directly; the models come
+  from PaddleX (`paddle-model-ecology.bj.bcebos.com`) and are converted to ONNX with `paddle2onnx`.

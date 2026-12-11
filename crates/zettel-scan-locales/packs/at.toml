@@ -20,6 +20,8 @@ merchant_skip = [
 
 [payment]
 cash = ["BAR", "BARZAHLUNG", "GEGEBEN", "RÜCKGELD", "RETOUR"]
+# label the change given back, whose amount is no payment
+change = ["RÜCKGELD", "RESTGELD", "RETOUR", "ZURÜCK"]
 debit = ["BANKOMAT", "BANKOMATKARTE", "MAESTRO", "DEBIT", "V PAY", "VPAY", "GIROCARD"]
 credit = ["VISA", "MASTERCARD", "MASTER CARD", "AMEX", "AMERICAN EXPRESS", "KREDITKARTE", "DINERS"]
 card_last4_patterns = ['\*{2,}\s?(\d{4})', 'X{4,}\s?(\d{4})']

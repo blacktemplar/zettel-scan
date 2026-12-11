@@ -433,3 +433,8 @@ Found with `eval` on 16 receipt photos, read by ocrs and PaddleOCR:
   The total's row, where the items end, is the upper of the two.
 - **`M` and `N` are folded together** for keyword matching, like `1`/`I`/`l`: PaddleOCR read
   Bipa's `SUMME` as `Sunne`, two characters off. No keyword pair of the packs differs only there.
+- **Without a total row, the total is the amount paid less the change** (`ZAHLUNG BAR 41,22`,
+  `RÜCKGELD 10,00`), or the amount paid alone without a change row (a German restaurant prints
+  only `Zwischensumme` and `Bar 61,40`). Packs get a `payment.change` list for this. Such a total
+  has confidence 0.5, so it goes to review unless the items add up to it. Found on photos whose
+  total label a thumb covered.

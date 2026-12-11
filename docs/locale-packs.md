@@ -23,6 +23,7 @@ merchant_skip = ['\bATU\s?\d{8}\b', '\b(TEL|FAX)\b', '^\s*\d{4}\s+\p{L}']
 
 [payment]
 cash = ["BAR", "GEGEBEN", "RÜCKGELD"]
+change = ["RÜCKGELD", "RESTGELD", "ZURÜCK"]   # label the change given back
 debit = ["BANKOMAT", "MAESTRO"]
 credit = ["VISA", "MASTERCARD"]
 card_last4_patterns = ['\*{2,}\s?(\d{4})', 'X{4,}\s?(\d{4})']
@@ -63,6 +64,11 @@ Writing keywords in uppercase with umlauts, as printed, is the convention.
 digits map to an account. Card keywords win over cash keywords, because card receipts often print
 cash words too (`Gegeben Bankomat`, `Rückgeld 0,00`); so a word that appears on card receipts of
 the country belongs in neither list.
+
+**Total from the payment:** if no total row is read (its label covered or misread), the total
+is the first amount paid (a row with a cash, debit or credit keyword and no `change` keyword:
+`ZAHLUNG BAR 41,22`) less the change in the three rows after it (`RÜCKGELD 10,00`), and goes to
+review.
 
 **Card digits** are searched in the text as recognized (not normalized), case-insensitively; the
 first capture group that took part in the match must be exactly four ASCII digits.

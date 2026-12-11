@@ -29,6 +29,7 @@ pub struct LocalePack {
     item_exclude: Vec<Keyword>,
     merchant_skip: Vec<Regex>,
     cash: Vec<Keyword>,
+    change: Vec<Keyword>,
     debit: Vec<Keyword>,
     credit: Vec<Keyword>,
     card_last4_patterns: Vec<Regex>,
@@ -95,6 +96,20 @@ impl LocalePack {
             (true, false, false) => PaymentMatch::Found(PaymentClass::Cash),
             (false, false, false) => PaymentMatch::NotFound,
         }
+    }
+
+    /// Whether `text` names a payment: it contains a cash, debit or credit keyword, and no change
+    /// keyword (`ZAHLUNG BAR`, `Gegeben Bankomat`; not `Rückgeld`).
+    pub fn is_payment_label(&self, text: &NormalizedText) -> bool {
+        [&self.cash, &self.debit, &self.credit]
+            .into_iter()
+            .any(|keywords| contains_any(text, keywords))
+            && !self.is_change_label(text)
+    }
+
+    /// Whether `text` contains a change keyword (`RÜCKGELD`): its amount is the change given back.
+    pub fn is_change_label(&self, text: &NormalizedText) -> bool {
+        contains_any(text, &self.change)
     }
 
     /// The last four digits of the card printed in `text` (as recognized, not normalized), by the
@@ -383,6 +398,7 @@ struct RawPack {
 #[serde(deny_unknown_fields)]
 struct RawPayment {
     cash: Vec<String>,
+    change: Vec<String>,
     debit: Vec<String>,
     credit: Vec<String>,
     card_last4_patterns: Vec<String>,
@@ -422,6 +438,7 @@ impl TryFrom<RawPack> for LocalePack {
                 .map(merchant_skip_pattern)
                 .collect::<Result<_, _>>()?,
             cash: keywords("payment.cash", payment.cash)?,
+            change: keywords("payment.change", payment.change)?,
             debit: keywords("payment.debit", payment.debit)?,
             credit: keywords("payment.credit", payment.credit)?,
             card_last4_patterns: payment

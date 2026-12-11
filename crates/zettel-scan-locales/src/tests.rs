@@ -128,6 +128,20 @@ fn austrian_pack_recognizes_payment_methods() {
 }
 
 #[test]
+fn austrian_pack_tells_payment_from_change() {
+    let at = pack("at");
+    let normalized = NormalizedText::new;
+
+    for text in ["ZAHLUNG BAR", "Gegeben Bar", "Gegeben BANKOMAT"] {
+        assert!(at.is_payment_label(&normalized(text)), "{text:?}");
+    }
+    for text in ["RÜCKGELD", "Restgeld EUR", "Zurück (EUR)", "Retour"] {
+        assert!(at.is_change_label(&normalized(text)), "{text:?}");
+        assert!(!at.is_payment_label(&normalized(text)), "{text:?}");
+    }
+}
+
+#[test]
 fn austrian_pack_finds_the_card_digits() {
     let at = pack("at");
 

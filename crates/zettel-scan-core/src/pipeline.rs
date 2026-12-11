@@ -33,6 +33,13 @@ const CORROBORATED_TOTAL_CONFIDENCE: f32 = 0.95;
 /// How far the items' sum may be off the total and still corroborate it.
 const ITEM_SUM_TOLERANCE: Decimal = Decimal::from_parts(5, 0, 0, false, 2);
 
+/// The confidence of a total derived from the payment rows: always below
+/// [`MIN_TOTAL_CONFIDENCE`], so that it goes to review unless the items add up to it.
+const PAYMENT_TOTAL_CONFIDENCE: f32 = 0.5;
+
+/// The change is looked for in this many rows after the payment.
+const CHANGE_MAX_ROWS: usize = 3;
+
 /// The confidence of a payment method found by keywords.
 const KEYWORD_PAYMENT_CONFIDENCE: f32 = 0.8;
 
@@ -132,8 +139,14 @@ fn parse_with(
         Some(QrReceiptKind::Sale) | None => {}
     }
     let date = receipt.date(qr.as_ref(), input.captured_at, today, &mut reviews);
-    let ocr_total = receipt.ocr_total(qr.as_ref().map(|qr| qr.total));
-    let items = receipt.items(ocr_total.as_ref().map(|total| total.row));
+    let ocr_total = receipt
+        .ocr_total(qr.as_ref().map(|qr| qr.total))
+        .or_else(|| receipt.payment_total());
+    let mut items = receipt.items(ocr_total.as_ref().map(|total| total.row));
+    if let Some(total) = ocr_total.as_ref().filter(|total| total.from_payment) {
+        // A row with the total's amount is the total row whose label was not read.
+        items.retain(|item| item.line_item.amount != Some(total.amount));
+    }
     let total = total(qr.as_ref(), ocr_total.as_ref(), &items, &mut reviews);
     let card_last4 = receipt.card_last4();
     let payment = receipt.payment(card_last4.as_ref(), qr.as_ref(), cfg, &mut reviews);
@@ -199,6 +212,8 @@ struct OcrTotal {
     row: usize,
     amount: Decimal,
     confidence: Option<f32>,
+    /// Whether it was derived from the payment rows, not read from a total row.
+    from_payment: bool,
 }
 
 /// A row with an amount above the total.
@@ -338,7 +353,41 @@ impl<'a> Receipt<'a> {
                 row: row.min(amount_row),
                 amount,
                 confidence: confidences.into_iter().flatten().reduce(f32::min),
+                from_payment: false,
             })
+        })
+    }
+
+    /// The total of a receipt whose total row was not read, from its payment rows: the first
+    /// positive amount paid (`ZAHLUNG BAR 41,22`) less the change in the [`CHANGE_MAX_ROWS`] rows
+    /// after it (`RÜCKGELD 10,00`), if that leaves a positive amount; with the payment's row and
+    /// [`PAYMENT_TOTAL_CONFIDENCE`].
+    fn payment_total(&self) -> Option<OcrTotal> {
+        let (paid_row, paid) = self.rows.iter().enumerate().find_map(|(row, text)| {
+            let found = text.trailing_amount()?;
+            let is_paid = found.amount > Decimal::ZERO
+                && self
+                    .pack
+                    .is_payment_label(&NormalizedText::new(found.label));
+            is_paid.then_some((row, found.amount))
+        })?;
+        let change = self.rows[paid_row + 1..]
+            .iter()
+            .take(CHANGE_MAX_ROWS)
+            .find_map(|text| {
+                let found = text.trailing_amount()?;
+                self.pack
+                    .is_change_label(&NormalizedText::new(found.label))
+                    // Printed as `-15,01` too.
+                    .then_some(found.amount.abs())
+            })
+            .unwrap_or(Decimal::ZERO);
+        let amount = paid - change;
+        (amount > Decimal::ZERO).then_some(OcrTotal {
+            row: paid_row,
+            amount,
+            confidence: Some(PAYMENT_TOTAL_CONFIDENCE),
+            from_payment: true,
         })
     }
 

@@ -54,6 +54,14 @@ So `perf record` must ask for user space alone: the event with `:u` (`-e cycles:
 graphs, `--user-callchains`. perf does not demangle Rust's symbols; pipe `perf report` through
 `rustfilt`.
 
+## The host's Ollama
+
+For developing the LLM extraction, the container may use an Ollama on the host as
+`http://host.docker.internal:11434/v1` (through the proxy). Ollama listens on `127.0.0.1` only by
+default, which the containers can't reach; have it listen on the Docker bridge as well, e.g. with
+`OLLAMA_HOST=0.0.0.0:11434` (`systemctl edit ollama`: `[Service]` `Environment=...`), and keep port
+11434 closed to the LAN in the host's firewall. Then restart the proxy.
+
 ## What it protects
 
 Claude can do anything the user `dev` can do in the container. What it cannot do:
@@ -98,6 +106,10 @@ Claude can do anything the user `dev` can do in the container. What it cannot do
   that for a private one). Anything Claude reads from the allowed hosts (a repository, a crate,
   docs) may try to instruct it (prompt injection); with no secrets and a closed network, the damage
   is limited to the checkout.
+- **The host's Ollama** (port 11434) is reachable, if it listens on an address the containers
+  reach: chat and the model list only (`squid.conf`), so Claude can run your models but neither
+  pull, create nor delete them. Through chat it can use the CPU/GPU of the host and read nothing
+  but the models' answers.
 - **claude.ai connectors** (Gmail, Drive, ...) would be a way out the proxy cannot see, since they
   run through Anthropic; the managed settings turn them off, and `mcp-proxy.anthropic.com` is not
   allowed either.

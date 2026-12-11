@@ -348,6 +348,10 @@ fixtures of them before more is built on top.
   must be in the dev container's proxy allow-list). Poor German accuracy is acceptable: it is a
   development engine.
 - `zettel-scan-qr`: decodes the QR codes of an image with `rqrr` into their payloads.
+- `zettel-scan-paddle` (added after measuring ocrs on real photos, see `docs/decisions.md`):
+  PaddleOCR's PP-OCRv5 models run by `rten`, the CLI's default engine; the photo is cut to the
+  paper and turned upright first. `scripts/fetch-paddle-models.sh` downloads and converts the
+  models.
 - `zettel-scan-cli ocr <image>` → prints the `OcrResult` JSON (to save as
   `fixtures/ocr/<name>.ocrs.json`).
 - `zettel-scan-cli qr <image>` → prints the decoded QR payloads.

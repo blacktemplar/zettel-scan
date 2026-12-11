@@ -5,9 +5,10 @@ fixtures from real receipts go in `private/` (gitignored, same layout), which th
 (their snapshots would be committed) and `zettel-scan-cli eval` reads.
 
 - `ocr/<name>.<engine>.json`: an engine's `OcrResult` of receipt `<name>` (see `docs/ocr-json.md`);
-  `synthetic` ones are made by hand. From a photo, with ocrs (after `scripts/fetch-ocrs-models.sh`):
-  `zettel-scan-cli ocr <photo> > private/ocr/<name>.ocrs.json`; `zettel-scan-cli qr <photo>` prints
-  its QR payloads for the `expected` file.
+  `synthetic` ones are made by hand. From a photo, with PaddleOCR (after
+  `scripts/fetch-paddle-models.sh`; with `--engine ocrs` after `scripts/fetch-ocrs-models.sh`):
+  `zettel-scan-cli ocr <photo> > private/ocr/<name>.paddle.json`; `zettel-scan-cli qr <photo>`
+  prints its QR payloads for the `expected` file.
 - `expected/<name>.expected.json`: what the pipeline gets besides the OCR result, and the fields
   it must find:
 

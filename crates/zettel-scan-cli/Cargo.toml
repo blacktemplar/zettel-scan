@@ -19,4 +19,5 @@ toml.workspace = true
 zettel-scan-core.workspace = true
 zettel-scan-locales.workspace = true
 zettel-scan-ocrs.workspace = true
+zettel-scan-paddle.workspace = true
 zettel-scan-qr.workspace = true

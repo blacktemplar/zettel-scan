@@ -80,6 +80,8 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     networks: [sandbox, egress]
+    # the host, for its Ollama (squid.conf)
+    extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
       - ./proxy/allowed-domains.txt:/etc/squid/allowed-domains.txt:ro
 

@@ -4,6 +4,8 @@
 
 pub mod amount;
 pub mod config;
+pub mod http;
+pub mod llm;
 pub mod locale;
 pub mod normalize;
 pub mod ocr;

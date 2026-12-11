@@ -1,0 +1,412 @@
+//! Extraction by an LLM: the chat request for a receipt's OCR text, and the answer read from the
+//! response. Any server speaking the OpenAI chat completions API works (PLAN.md §4.5).
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::{
+    http::{HttpRequest, HttpResponse, Method},
+    locale::LocaleSet,
+    rows::Row,
+};
+
+/// What the model is told to do, unless [`LlmConfig::prompt`] replaces it.
+pub const DEFAULT_PROMPT: &str = "\
+You read the OCR text of a photo of a shopping receipt: its rows from top to bottom, with OCR \
+errors (wrong or missing letters, digits read as letters). Extract what is printed on it.
+- merchant: the shop's name as printed at the top; not its address, not the payment processor.
+- vat_id: the shop's VAT identification number (e.g. ATU12345678, DE123456789), if printed.
+- date and time of the purchase.
+- total: the amount of the total row (Summe, Gesamt, Total, Endsumme) as printed; null if that \
+row is unreadable.
+- amount_given and change: the amount handed over (cash or card) and the change returned, as \
+printed.
+- payment: cash, debit_card (Bankomat, Maestro, girocard, V PAY, debit), credit_card (Visa, \
+Mastercard, Amex, credit), other.
+- card_last4: the last four digits of the card paid with, if printed.
+- items: the purchased items with their amounts, as printed.
+- category: of the purchase as a whole, one of the categories given, if any fits.
+Copy values as printed; do not compute any. Use null for anything not on the receipt.";
+
+/// The name of the answer's schema, in a `json_schema` response format.
+const SCHEMA_NAME: &str = "receipt";
+
+/// Where the model runs and how to ask it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LlmConfig {
+    /// The API's base URL, to which `/chat/completions` is appended, e.g.
+    /// `http://localhost:11434/v1`.
+    pub base_url: String,
+    /// Sent as `model`.
+    pub model: String,
+    #[serde(default)]
+    pub output: OutputMode,
+    /// Sent as `temperature`; `None` leaves the server's default.
+    #[serde(default)]
+    pub temperature: Option<f32>,
+    /// Sent as `reasoning_effort` (e.g. `none`, to turn a thinking model's thinking off).
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    /// The receipt's text is cut to this many characters.
+    #[serde(default)]
+    pub max_input_chars: Option<usize>,
+    /// Replaces [`DEFAULT_PROMPT`].
+    #[serde(default)]
+    pub prompt: Option<String>,
+}
+
+/// How the shape of the answer is enforced. The answer's schema is in the prompt in every mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputMode {
+    /// `response_format` of type `json_schema`: the server constrains the answer to the schema.
+    #[default]
+    JsonSchema,
+    /// `response_format` of type `json_object`: the server constrains the answer to JSON.
+    JsonObject,
+    /// No `response_format`: the JSON is taken from the reply's text.
+    Prompt,
+}
+
+/// What the model is told about the receipt's likely origin and the user's categories.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Hints {
+    /// ISO 3166-1 alpha-2 codes, most likely first, e.g. `["AT", "DE"]`.
+    pub countries: Vec<String>,
+    /// ISO 4217 codes, e.g. `["EUR"]`.
+    pub currencies: Vec<String>,
+    /// How dates are printed, e.g. `["DD.MM.YYYY"]`.
+    pub date_formats: Vec<String>,
+    /// The categories the model may choose from; none: it suggests none.
+    pub categories: Vec<String>,
+}
+
+impl Hints {
+    /// The hints of `locales` (countries, currencies and date formats, without repeats), with
+    /// `categories`.
+    pub fn new(locales: &LocaleSet, categories: Vec<String>) -> Self {
+        let mut hints = Hints {
+            categories,
+            ..Hints::default()
+        };
+        for locale in locales.iter() {
+            let pack = locale.pack();
+            push_new(&mut hints.countries, pack.code().to_uppercase());
+            push_new(&mut hints.currencies, pack.currency().to_owned());
+            for format in pack.date_formats() {
+                push_new(&mut hints.date_formats, readable_format(format.as_str()));
+            }
+        }
+        hints
+    }
+}
+
+fn push_new(list: &mut Vec<String>, value: String) {
+    if !list.contains(&value) {
+        list.push(value);
+    }
+}
+
+/// `format` (`jiff` strtime) as people write formats, e.g. `%d.%m.%Y %H:%M` as
+/// `DD.MM.YYYY hh:mm`.
+fn readable_format(format: &str) -> String {
+    [
+        ("%d", "DD"),
+        ("%m", "MM"),
+        ("%Y", "YYYY"),
+        ("%y", "YY"),
+        ("%H", "hh"),
+        ("%M", "mm"),
+        ("%S", "ss"),
+    ]
+    .iter()
+    .fold(format.to_owned(), |text, (from, to)| text.replace(from, to))
+}
+
+/// The receipt's text for the model: the rows' texts, one per line.
+pub fn receipt_text(rows: &[Row]) -> String {
+    rows.iter().map(Row::text).collect::<Vec<_>>().join("\n")
+}
+
+/// The chat request asking the model of `config` to extract the receipt `text` (see
+/// [`receipt_text`]), with `hints`; `api_key`, if given, is sent as a bearer token.
+pub fn request(
+    config: &LlmConfig,
+    api_key: Option<&str>,
+    text: &str,
+    hints: &Hints,
+) -> HttpRequest {
+    let text = match config.max_input_chars {
+        Some(max) => text
+            .char_indices()
+            .nth(max)
+            .map_or(text, |(at, _)| &text[..at]),
+        None => text,
+    };
+    let schema = schema(&hints.categories);
+    let mut body = Map::new();
+    body.insert("model".to_owned(), json!(config.model));
+    body.insert(
+        "messages".to_owned(),
+        json!([
+            {"role": "system", "content": system_prompt(config, hints, &schema)},
+            {"role": "user", "content": text},
+        ]),
+    );
+    if let Some(temperature) = config.temperature {
+        body.insert("temperature".to_owned(), json!(temperature));
+    }
+    if let Some(effort) = &config.reasoning_effort {
+        body.insert("reasoning_effort".to_owned(), json!(effort));
+    }
+    match config.output {
+        OutputMode::JsonSchema => {
+            body.insert(
+                "response_format".to_owned(),
+                json!({
+                    "type": "json_schema",
+                    "json_schema": {"name": SCHEMA_NAME, "strict": true, "schema": schema},
+                }),
+            );
+        }
+        OutputMode::JsonObject => {
+            body.insert("response_format".to_owned(), json!({"type": "json_object"}));
+        }
+        OutputMode::Prompt => {}
+    }
+    HttpRequest {
+        method: Method::Post,
+        url: format!("{}/chat/completions", config.base_url.trim_end_matches('/')),
+        headers: api_key
+            .map(|key| ("Authorization".to_owned(), format!("Bearer {key}")))
+            .into_iter()
+            .collect(),
+        body: Some(Value::Object(body)),
+    }
+}
+
+fn system_prompt(config: &LlmConfig, hints: &Hints, schema: &Value) -> String {
+    let mut prompt = config
+        .prompt
+        .as_deref()
+        .unwrap_or(DEFAULT_PROMPT)
+        .to_owned();
+    let list = |values: &[String]| values.join(", ");
+    if !hints.countries.is_empty() {
+        prompt.push_str(&format!(
+            "\nThe receipt is most likely from {}.",
+            list(&hints.countries)
+        ));
+    }
+    if !hints.currencies.is_empty() {
+        prompt.push_str(&format!("\nCurrency: {}.", list(&hints.currencies)));
+    }
+    if !hints.date_formats.is_empty() {
+        prompt.push_str(&format!(
+            "\nDates are usually printed as {}.",
+            list(&hints.date_formats)
+        ));
+    }
+    if !hints.categories.is_empty() {
+        prompt.push_str(&format!("\nCategories: {}.", list(&hints.categories)));
+    }
+    prompt.push_str(&format!(
+        "\nAnswer with one JSON object of this JSON schema, nothing else:\n{schema}"
+    ));
+    prompt
+}
+
+/// The JSON schema of [`LlmAnswer`], the category one of `categories` (or null; always null if
+/// there are none).
+pub fn schema(categories: &[String]) -> Value {
+    let text = |description: &str| json!({"type": ["string", "null"], "description": description});
+    let mut category: Vec<Value> = categories.iter().map(|name| json!(name)).collect();
+    category.push(Value::Null);
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+            "merchant", "vat_id", "date", "time", "total", "amount_given", "change", "currency",
+            "payment", "card_last4", "items", "category",
+        ],
+        "properties": {
+            "merchant": text("the shop's name"),
+            "vat_id": text("the shop's VAT identification number"),
+            "date": text("YYYY-MM-DD"),
+            "time": text("hh:mm"),
+            "total": text("the total, as printed"),
+            "amount_given": text("the amount handed over, as printed"),
+            "change": text("the change returned, as printed"),
+            "currency": text("ISO 4217 code"),
+            "payment": {"enum": ["cash", "debit_card", "credit_card", "other", null]},
+            "card_last4": text("the last four digits of the card"),
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["name", "amount"],
+                    "properties": {
+                        "name": {"type": "string"},
+                        "amount": text("as printed"),
+                    },
+                },
+            },
+            "category": {"enum": category},
+        },
+    })
+}
+
+/// What the model read on the receipt, as it wrote it: values are not checked.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmAnswer {
+    #[serde(default)]
+    pub merchant: Option<String>,
+    #[serde(default)]
+    pub vat_id: Option<String>,
+    /// Asked for as `YYYY-MM-DD`.
+    #[serde(default)]
+    pub date: Option<String>,
+    /// Asked for as `hh:mm`.
+    #[serde(default)]
+    pub time: Option<String>,
+    #[serde(default)]
+    pub total: Option<String>,
+    #[serde(default)]
+    pub amount_given: Option<String>,
+    #[serde(default)]
+    pub change: Option<String>,
+    #[serde(default)]
+    pub currency: Option<String>,
+    #[serde(default)]
+    pub payment: Option<PaymentAnswer>,
+    #[serde(default)]
+    pub card_last4: Option<String>,
+    #[serde(default)]
+    pub items: Vec<ItemAnswer>,
+    #[serde(default)]
+    pub category: Option<String>,
+}
+
+/// How the model says the receipt was paid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaymentAnswer {
+    Cash,
+    DebitCard,
+    CreditCard,
+    Other,
+}
+
+/// An item the model read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemAnswer {
+    pub name: String,
+    #[serde(default)]
+    pub amount: Option<String>,
+}
+
+/// Why no answer could be read from a response.
+#[derive(Debug)]
+pub enum AnswerError {
+    /// The status is not 2xx.
+    Status {
+        status: u16,
+        body: String,
+    },
+    NotChatCompletion(serde_json::Error),
+    NoMessage,
+    /// The reply holds no JSON object of the answer's shape.
+    Invalid {
+        /// The reply as the model wrote it.
+        reply: String,
+        error: serde_json::Error,
+    },
+}
+
+impl fmt::Display for AnswerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AnswerError::Status { status, body } => {
+                write!(f, "the server answered {status}: {body}")
+            }
+            AnswerError::NotChatCompletion(error) => {
+                write!(f, "the response is no chat completion: {error}")
+            }
+            AnswerError::NoMessage => write!(f, "the response has no message"),
+            AnswerError::Invalid { reply, error } => {
+                write!(f, "the reply is no answer of the schema ({error}): {reply}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for AnswerError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            AnswerError::NotChatCompletion(error) | AnswerError::Invalid { error, .. } => {
+                Some(error)
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Completion {
+    choices: Vec<Choice>,
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    message: Message,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    #[serde(default)]
+    content: Option<String>,
+}
+
+/// The answer in `response` to a [`request`]. Unknown fields of the answer are ignored; the
+/// JSON object is taken from the reply's text (after any `</think>`, inside any code fence).
+///
+/// # Errors
+///
+/// If the status is not 2xx, the response is no chat completion or has no message, or the
+/// reply holds no JSON object of the answer's shape.
+pub fn answer(response: &HttpResponse) -> Result<LlmAnswer, AnswerError> {
+    if !(200..300).contains(&response.status) {
+        return Err(AnswerError::Status {
+            status: response.status,
+            body: String::from_utf8_lossy(&response.body).into_owned(),
+        });
+    }
+    let completion: Completion =
+        serde_json::from_slice(&response.body).map_err(AnswerError::NotChatCompletion)?;
+    let reply = completion
+        .choices
+        .into_iter()
+        .next()
+        .and_then(|choice| choice.message.content)
+        .ok_or(AnswerError::NoMessage)?;
+    serde_json::from_str(json_object(&reply)).map_err(|error| AnswerError::Invalid { reply, error })
+}
+
+/// The JSON object in `reply`: from its first `{` to its last `}` after any `</think>`; all of
+/// it if there is none.
+fn json_object(reply: &str) -> &str {
+    let reply = reply
+        .rsplit_once("</think>")
+        .map_or(reply, |(_, after)| after);
+    match (reply.find('{'), reply.rfind('}')) {
+        (Some(start), Some(end)) if start < end => &reply[start..=end],
+        _ => reply,
+    }
+}
+
+#[cfg(test)]
+mod tests;

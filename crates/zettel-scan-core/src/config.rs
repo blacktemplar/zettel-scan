@@ -5,7 +5,10 @@ use std::{collections::BTreeMap, fmt};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::receipt::{CardLast4, PaymentMethod};
+use crate::{
+    llm::LlmConfig,
+    receipt::{CardLast4, PaymentMethod},
+};
 
 /// What the user configured. Secrets (such as a backend's token) are never part of it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -20,6 +23,9 @@ pub struct Config {
     /// Rules naming the merchant (and its category) of a receipt; the first that applies wins.
     #[serde(default)]
     pub merchant_map: Vec<MerchantRule>,
+    /// The LLM reading receipts; `None`: none is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub llm: Option<LlmConfig>,
 }
 
 /// A card of the user and the account it pays from.

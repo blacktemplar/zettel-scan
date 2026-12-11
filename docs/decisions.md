@@ -505,3 +505,35 @@ OCR only (without the QR codes), with the parser of this date; right of 16:
   is always validated; an invalid answer means review. A hosted (non-private) endpoint is allowed
   but discouraged: the server calls it only after the user confirmed a warning about what is sent
   (the OCR text, never the photo).
+
+## 2026-12-11: First LLM measurements (VERIFY)
+
+`zettel-scan-cli llm` on the PaddleOCR text of 17 receipt photos (14 shops, one Spanish, a train
+ticket, a debit card receipt; without their QR codes), Ollama on a laptop CPU, no thinking
+(`reasoning_effort: none`), temperature 0, `json_schema` output, a summary instead of the items;
+right of 17:
+
+| extractor | merchant | date | time | total | payment | per receipt |
+|---|---|---|---|---|---|---|
+| the rules | 12 | 13 | 13 | 13 | 13 | < 1 s |
+| qwen3.5:4b | 16 | 17 | 17 | 16 | 11 | ~40 s |
+| qwen3.5:9b | 16 | 17 | 17 | 15 | 14 | ~75 s |
+
+- **Both models beat the rules** on merchant, date, time and total, also where the rules failed:
+  a Spanish receipt, a total label covered by a thumb, `04.09 2025`, a discount between two
+  `SUMME` rows, merchants the rules took from the background.
+- **Thinking off.** With it, qwen3.5:4b thought for 3,400 tokens (858 s) on one receipt; without
+  it, 80–150 tokens. **Items off by default:** listing them made the answer ~700 tokens (~230 s on
+  4b). The prompt (~700–1,800 tokens: instruction, schema, receipt) costs the rest; times varied
+  2–4× with the laptop's load.
+- **The wrong totals contradict the text or themselves,** so the checks of Phase 6b catch them: a
+  train ticket's price plus its VAT (4,36, printed nowhere), a VAT base where the total label is
+  covered (73,51, but handed over 73,51 less change 0,72 is not 73,51).
+- **Payment is the weak field:** the small models miss `Bar` (German for cash) without words of
+  that language in the prompt, and call a Debit Mastercard a credit card. To do: change printed
+  means cash (no language needed); the card's last four digits decide through the card map; the
+  locale packs' payment words as hints (data, for the user's countries only); one universal line
+  that a card named Debit is a debit card.
+- **The instruction names no words of any language** (no `Summe`, no `Bankomat`): it must serve
+  receipts of every language alike; the measurements decide where hints from the locale packs are
+  needed.

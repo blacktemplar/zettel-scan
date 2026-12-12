@@ -1048,21 +1048,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ocrs"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b9bb55cfe654ffee0f47641ae839dd4ba3117f47d5240378607af7cce2113fe"
-dependencies = [
- "rayon",
- "rten",
- "rten-imageproc",
- "rten-sequence",
- "rten-tensor",
- "thiserror",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1517,16 +1502,6 @@ checksum = "fa535561ed1dc9e878aed0ff50280d588a4f91996873978c9f64532450386e08"
 dependencies = [
  "rayon",
  "rten-base",
-]
-
-[[package]]
-name = "rten-sequence"
-version = "0.28.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9cea4f0a53a2c927ba904bd4ddc490713f886512b5819d9f77f20126db30a99d"
-dependencies = [
- "rten-base",
- "rten-tensor",
 ]
 
 [[package]]
@@ -2517,7 +2492,6 @@ dependencies = [
  "toml",
  "zettel-scan-core",
  "zettel-scan-locales",
- "zettel-scan-ocrs",
  "zettel-scan-paddle",
  "zettel-scan-qr",
 ]
@@ -2544,20 +2518,6 @@ dependencies = [
  "serde_json",
  "thiserror",
  "toml",
- "zettel-scan-core",
-]
-
-[[package]]
-name = "zettel-scan-ocrs"
-version = "0.1.0"
-dependencies = [
- "image",
- "ocrs",
- "regex",
- "rten",
- "rten-imageproc",
- "rten-tensor",
- "thiserror",
  "zettel-scan-core",
 ]
 

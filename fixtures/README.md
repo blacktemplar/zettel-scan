@@ -6,7 +6,7 @@ fixtures from real receipts go in `private/` (gitignored, same layout), which th
 
 - `ocr/<name>.<engine>.json`: an engine's `OcrResult` of receipt `<name>` (see `docs/ocr-json.md`);
   `synthetic` ones are made by hand. From a photo, with PaddleOCR (after
-  `scripts/fetch-paddle-models.sh`; with `--engine ocrs` after `scripts/fetch-ocrs-models.sh`):
+  `scripts/fetch-paddle-models.sh`):
   `zettel-scan-cli ocr <photo> > private/ocr/<name>.paddle.json`; `zettel-scan-cli qr <photo>`
   prints its QR payloads for the `expected` file.
 - `llm/<name>.<model>.json`: an LLM's recorded answer (`LlmAnswer`) to the `paddle` OCR result

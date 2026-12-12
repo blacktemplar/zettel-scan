@@ -17,13 +17,12 @@ insta = { version = "1.49.0", features = ["json"] }
 # Only civil (time-zone-less) types are needed; the default features would read the system's time
 # zone database, which is I/O.
 jiff = { version = "1.1.1", default-features = false, features = ["serde", "std"] }
-ocrs = "0.14.0"
 qrcode = { version = "0.15.0", default-features = false, features = ["image"] }
 regex = "1.13.2"
 # The CLI's and the server's HTTP client (the LLM, backends); rustls, no OpenSSL.
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls"] }
 rqrr = { version = "0.11.0", default-features = false, features = ["img"] }
-# Loads the ocrs models (ONNX); must be the version ocrs uses.
+# Loads the PaddleOCR models (ONNX).
 rten = "0.28.0"
 rten-imageproc = "0.28.0"
 rten-tensor = "0.28.0"
@@ -34,16 +33,12 @@ thiserror = "2.0.21"
 toml = "1.2.3"
 zettel-scan-core = { path = "crates/zettel-scan-core", version = "0.1.0" }
 zettel-scan-locales = { path = "crates/zettel-scan-locales", version = "0.1.0" }
-zettel-scan-ocrs = { path = "crates/zettel-scan-ocrs", version = "0.1.0" }
 zettel-scan-paddle = { path = "crates/zettel-scan-paddle", version = "0.1.0" }
 zettel-scan-qr = { path = "crates/zettel-scan-qr", version = "0.1.0" }
 
-# ocrs is unusably slow unoptimized (minutes per photo), so it, its runtime, the image decoding and
+# The OCR runtime is unusably slow unoptimized (minutes per photo), so it, the image decoding and
 # processing, and the QR decoding are optimized in dev builds (and tests) too.
 [profile.dev.package.image]
-opt-level = 3
-
-[profile.dev.package.ocrs]
 opt-level = 3
 
 [profile.dev.package.rqrr]

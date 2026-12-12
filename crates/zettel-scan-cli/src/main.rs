@@ -21,7 +21,6 @@ use zettel_scan_core::{
     receipt::{ParsedReceipt, ReceiptInput},
     rows,
 };
-use zettel_scan_ocrs::Ocrs;
 use zettel_scan_paddle::Paddle;
 
 mod eval;
@@ -111,9 +110,8 @@ struct Models {
     /// The OCR engine.
     #[arg(long, value_enum, default_value_t = Engine::Paddle)]
     engine: Engine,
-    /// The directory of the engine's models (scripts/fetch-paddle-models.sh or
-    /// scripts/fetch-ocrs-models.sh downloads them); default: `$XDG_CACHE_HOME/zettel-scan/ENGINE`,
-    /// else `~/.cache/zettel-scan/ENGINE`.
+    /// The directory of the engine's models (scripts/fetch-paddle-models.sh downloads them);
+    /// default: `$XDG_CACHE_HOME/zettel-scan/ENGINE`, else `~/.cache/zettel-scan/ENGINE`.
     #[arg(long = "models")]
     dir: Option<PathBuf>,
 }
@@ -122,15 +120,12 @@ struct Models {
 enum Engine {
     /// PaddleOCR's PP-OCRv5 models.
     Paddle,
-    /// ocrs: no umlauts, weaker on photos.
-    Ocrs,
 }
 
 impl Engine {
     fn name(self) -> &'static str {
         match self {
             Engine::Paddle => "paddle",
-            Engine::Ocrs => "ocrs",
         }
     }
 }
@@ -138,14 +133,12 @@ impl Engine {
 /// An OCR engine with its models loaded.
 enum Reader {
     Paddle(Box<Paddle>),
-    Ocrs(Ocrs),
 }
 
 impl Reader {
     fn recognize(&self, image: &DynamicImage) -> anyhow::Result<OcrResult> {
         Ok(match self {
             Reader::Paddle(paddle) => paddle.recognize(image)?,
-            Reader::Ocrs(ocrs) => ocrs.recognize(image)?,
         })
     }
 }
@@ -165,7 +158,6 @@ impl Models {
         };
         Ok(match self.engine {
             Engine::Paddle => Reader::Paddle(Box::new(Paddle::load(&dir).with_context(context)?)),
-            Engine::Ocrs => Reader::Ocrs(Ocrs::load(&dir).with_context(context)?),
         })
     }
 }

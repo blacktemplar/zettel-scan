@@ -42,6 +42,9 @@ dev container, Ollama on the host is `http://host.docker.internal:11434/v1`
   while a model thinks (proxies cut off a silent one); on a terminal the CLI shows the tokens of
   thinking and of the answer so far. `--llm-timeout` (default 600 s) is how long it waits for
   the reply to start, and then for each piece of it.
+- **`--llm-image <megapixels>`** (`scan` only): sends the receipt's photo too, cut to the paper,
+  upright and scaled down to at most that many megapixels (e.g. 1), as a JPEG. The model must
+  read images (Ollama: `vision` in `ollama show`). The checks still compare with the OCR text.
 - **`--llm-output`**: `json-schema` (default: the server constrains the answer to the schema),
   `json-object` (to JSON only) or `prompt` (no constraint; the JSON is taken from the reply).
   The schema is in the prompt in every mode.

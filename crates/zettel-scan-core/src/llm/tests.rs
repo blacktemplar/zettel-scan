@@ -47,6 +47,25 @@ fn sends_the_receipt_text_as_the_user_message() {
 }
 
 #[test]
+fn sends_the_photo_before_the_receipt_text() {
+    let request = request_with_image(
+        &config(),
+        None,
+        "BILLA",
+        Some("data:image/jpeg;base64,AAAA"),
+        &[],
+    );
+
+    assert_eq!(
+        body(&request)["messages"][1]["content"],
+        json!([
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAAA"}},
+            {"type": "text", "text": "BILLA"},
+        ])
+    );
+}
+
+#[test]
 fn cuts_the_text_to_the_maximum_characters() {
     let config = LlmConfig {
         max_input_chars: Some(3),

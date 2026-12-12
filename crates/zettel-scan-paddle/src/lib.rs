@@ -112,6 +112,16 @@ impl Paddle {
     ///
     /// If a model fails or returns output of an unexpected shape.
     pub fn recognize(&self, image: &DynamicImage) -> Result<OcrResult, Error> {
+        Ok(self.recognize_receipt(image)?.0)
+    }
+
+    /// As [`Paddle::recognize`], with the receipt as read: cut from the photo, turned upright and
+    /// scaled to at most [`WORKING_SIDE`] pixels on its longer side.
+    ///
+    /// # Errors
+    ///
+    /// As [`Paddle::recognize`].
+    pub fn recognize_receipt(&self, image: &DynamicImage) -> Result<(OcrResult, RgbImage), Error> {
         let mut image = image.to_rgb8();
         if let Some(region) = paper::region(&image) {
             image = imageops::crop_imm(&image, region.x, region.y, region.width, region.height)
@@ -127,7 +137,8 @@ impl Paddle {
             working = imageops::rotate180(&working);
             lines = self.detect(&working, WORKING_SIDE)?;
         }
-        self.result(&working, &lines, width, height)
+        let result = self.result(&working, &lines, width, height)?;
+        Ok((result, working))
     }
 
     /// The [`OcrResult`] of the `lines` of `working`, describing an image of `width` × `height`.

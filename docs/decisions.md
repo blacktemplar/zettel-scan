@@ -505,3 +505,80 @@ OCR only (without the QR codes), with the parser of this date; right of 16:
   is always validated; an invalid answer means review. A hosted (non-private) endpoint is allowed
   but discouraged: the server calls it only after the user confirmed a warning about what is sent
   (the OCR text, never the photo).
+
+## 2026-12-11: First LLM measurements (VERIFY)
+
+`zettel-scan-cli llm` on the PaddleOCR text of 17 receipt photos (14 shops, one Spanish, a train
+ticket, a debit card receipt; without their QR codes), Ollama on a laptop CPU, no thinking
+(`reasoning_effort: none`), temperature 0, `json_schema` output, a summary instead of the items;
+right of 17:
+
+| extractor | merchant | date | time | total | payment | per receipt |
+|---|---|---|---|---|---|---|
+| the rules | 12 | 13 | 13 | 13 | 13 | < 1 s |
+| qwen3.5:4b | 16 | 17 | 17 | 16 | 11 | ~40 s |
+| qwen3.5:9b | 16 | 17 | 17 | 15 | 14 | ~75 s |
+
+- **Both models beat the rules** on merchant, date, time and total, also where the rules failed:
+  a Spanish receipt, a total label covered by a thumb, `04.09 2025`, a discount between two
+  `SUMME` rows, merchants the rules took from the background.
+- **Thinking off.** With it, qwen3.5:4b thought for 3,400 tokens (858 s) on one receipt; without
+  it, 80–150 tokens. **Items off by default:** listing them made the answer ~700 tokens (~230 s on
+  4b). The prompt (~700–1,800 tokens: instruction, schema, receipt) costs the rest; times varied
+  2–4× with the laptop's load.
+- **The wrong totals contradict the text or themselves,** so the checks of Phase 6b catch them: a
+  train ticket's price plus its VAT (4,36, printed nowhere), a VAT base where the total label is
+  covered (73,51, but handed over 73,51 less change 0,72 is not 73,51).
+- **Payment is the weak field:** the small models miss `Bar` (German for cash) without words of
+  that language in the prompt, and call a Debit Mastercard a credit card. To do: change printed
+  means cash (no language needed); the card's last four digits decide through the card map; the
+  locale packs' payment words as hints (data, for the user's countries only); one universal line
+  that a card named Debit is a debit card.
+- **The instruction names no words of any language** (no `Summe`, no `Bankomat`): it must serve
+  receipts of every language alike; the measurements decide where hints from the locale packs are
+  needed.
+
+## 2026-12-12: No language selection: one universal request (VERIFY)
+
+The same 17 photos, with a line that a card named debit is a debit card and the rule "change
+printed means cash" (simulated); right of 17, mean time per receipt:
+
+| hints | model | merchant | date | time | total | payment | time |
+|---|---|---|---|---|---|---|---|
+| none | qwen3.5:4b | 16 | 15 | 17 | 16 | 12 | 36 s |
+| none | qwen3.5:9b | 16 | 17 | 17 | 15 | 15 | 65 s |
+| the country's, asked first in the same conversation | qwen3.5:4b | 15 | 16 | 17 | 15 | 13 | 33 s |
+| the same | qwen3.5:9b | 16 | 17 | 17 | 14 | 13 | 73 s |
+| the country's, asked first in a request of its own | qwen3.5:4b | 16 | 16 | 17 | 17 | 14 | 49 s |
+
+- **The user selects no languages or countries, and the model is not asked for one:** the
+  country's hints (date order, payment words) did not help; even told that `BAR` means cash, both
+  models left a Hofer receipt's `Bar` empty. Without hints, 4b misread two dates (both printed
+  nowhere or implausible, so the checks catch them); 9b read all. Differences between the runs
+  of 1–2 receipts are noise of small samples.
+- **Asking first costs almost nothing in one conversation:** the country took 2 tokens, and the
+  server reused the conversation's start (`cached_tokens`); in a request of its own, ~15 s more.
+  Servers also cache the fixed instruction across receipts (495 tokens), so it comes first.
+- **qwen3.5:9b is the default:** fewer errors are worth ~1 minute per receipt in an asynchronous
+  workflow. Its remaining errors (a payment left empty, two totals) all fail a check and go to
+  review.
+- **Locale packs keep only their QR parsers;** all are tried, since a QR payload's format tells
+  its country.
+- Thinking (qwen3.5:9b on its 4 errors) is not measured yet: the answers came back empty.
+
+## 2026-12-12: The checks catch every wrong total, date and payment of qwen3.5:9b (VERIFY)
+
+`eval` on the recorded answers without hints (the 2026-12-12 run above) through `extract`, OCR
+only; right/caught/booked of 17 (caught: a blocking review reason other than the category's):
+
+| extractor | merchant | date | time | total | payment |
+|---|---|---|---|---|---|
+| the rules | 12/2/3 | 13/4/0 | 13/4/0 | 13/4/0 | 13/4/0 |
+| qwen3.5:4b + checks | 15/0/2 | 15/2/0 | 17/0/0 | 16/1/0 | 12/4/1 |
+| qwen3.5:9b + checks | 15/1/1 | 17/0/0 | 17/0/0 | 15/2/0 | 15/2/0 |
+
+- With 9b no wrong total, date or payment would be booked; its two wrong totals fail "printed
+  nowhere" and "handed over less change", its empty payment is unknown. Its one booked error is
+  a merchant misread by OCR (`SPARO`), which a merchant rule fixes for good.
+- 4b books one wrong payment (a Debit Mastercard as credit card): 9b stays the default.
+- The rules book no wrong total either, but get 4 fewer right.

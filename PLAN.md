@@ -107,7 +107,7 @@ zettel-scan/
 ├── crates/
 │   ├── zettel-scan-core/           # pure logic, no I/O, no platform deps
 │   │   └── src/backends/       # LedgerBackend trait, jsonl/, firefly/
-│   ├── zettel-scan-locales/        # locale pack data (TOML) + country QR parsers
+│   ├── zettel-scan-locales/        # country QR parsers (the locale packs go in Phase 6c)
 │   ├── zettel-scan-qr/             # rqrr-based QR decoding from image bytes (portable)
 │   ├── zettel-scan-paddle/         # PaddleOCR (rten): an image into an OcrResult
 │   ├── zettel-scan-server/         # axum: uploads, job queue, booking, review list API, notifications
@@ -155,7 +155,7 @@ pub struct ParsedReceipt {
     pub merchant: Field<String>,
     pub date: Field<jiff::civil::DateTime>,
     pub total: Field<Decimal>,
-    pub currency: String,                 // from locale pack default
+    pub currency: String,                 // the QR code's or the LLM's
     pub payment: Field<PaymentMethod>,
     pub card_last4: Option<String>,
     pub line_items: Vec<LineItem>,        // { text, amount: Option<Decimal> }
@@ -174,7 +174,6 @@ pub enum PaymentMethod { Cash, DebitCard, CreditCard, Unknown }
 ```rust
 pub struct Config {
     pub backend: BackendConfig,                    // which LedgerBackend + its settings
-    pub locale_packs: Vec<String>,                 // e.g. ["at", "de"]: QR parsers, hints for the LLM
     pub llm: LlmConfig,                            // see §4.5 (API key in secret storage)
     pub accounts: AccountMapping,                  // PaymentMethod -> AccountRef
     pub card_last4_map: HashMap<String, AccountRef>, // "1234" -> account (overrides method)
@@ -414,38 +413,44 @@ ocrs's output to `OcrFragment`s (without models, so the hooks and CI need no dow
 Hand-written extraction rules need a new rule for every new layout and OCR quirk. An LLM reads
 the OCR text instead; deterministic code checks what it returns. See `docs/decisions.md`.
 
-**6a — Developer workflow first:** `zettel-scan-cli scan <photo>` with the LLM, as early as
-possible, so that OCR and LLM can be tried together on real photos: it prints the OCR rows, the
-LLM's answer, the checks and the resulting `ParsedReceipt`, with the time each step took.
-- Core (sans-IO): `llm::request(&LlmConfig, rows, locale hints, categories) -> HttpRequest`: a
-  chat request as in §4.5, with the rebuilt rows as text, a short instruction, the country hints
-  (currency, usual date order) and the JSON schema of the answer (merchant, date, time, total,
-  currency, payment method, card digits, items, suggested category), sent as `OutputMode` says;
-  `llm::answer(&LlmConfig, HttpResponse) -> Result<LlmAnswer, _>`.
-- CLI: executes the request with `reqwest`; `LlmConfig` from the config file, `--llm-url`,
-  `--llm-model`, `--llm-output` to override; `llm-check` to probe an endpoint's output modes.
-- Tested against at least two servers (llama.cpp's server and Ollama) with the same model.
-- A dev container recipe for llama.cpp's server with a small model (model host added to the
-  proxy's allow list), to run the CLI against.
+**6a — Developer workflow first (done):** `zettel-scan-cli scan <photo> --llm-model ..` and
+`llm <ocr.json>` print the OCR rows, the LLM's answer and the rules' result with each step's time
+and tokens; `llm-check` probes an endpoint's output modes (`docs/llm.md`). Measured on 17 photos
+(`docs/decisions.md`, 2026-12-11 and 2026-12-12):
+- qwen3.5 4b and 9b beat the rules on merchant, date, time and total; **9b is the default**
+  (fewer errors; ~1 min per receipt on a laptop CPU is fine asynchronously).
+- **Thinking off** (`reasoning_effort: none`; with it minutes per receipt, effect not measured
+  yet), **items off** (a few words' summary instead; items cost ~4× the time).
+- **One universal request, no language selection, no country step:** an English instruction
+  without words of any language; the country's hints (date order, payment words) did not help.
 
-**6b — Checks and the new pipeline:** `parse` combines QR data, the LLM's answer and the user's
-rules into a `ParsedReceipt`:
-- date and total from the QR code if read, else the LLM's (`FieldSource::Llm`);
-- checks, each failure a review reason: the total and the date appear in the OCR text; the date
-  is plausible; QR and LLM agree; the items add up to the total; amount paid less change equals
-  the total; the card digits appear in the text;
-- merchant and card rules as now; the LLM's category is a suggestion only (always review).
-- Tests: the checks against recorded answers (`fixtures/llm/<name>.<model>.json`), so that tests
-  never call an LLM.
+**6b — Checks and the new pipeline:** `extract(input, answer, config, today) -> ParsedReceipt`
+combines the QR codes, the LLM's answer and the user's rules (`FieldSource::Llm`):
+- **Date:** the QR code's, else the LLM's; review if it is printed nowhere on the receipt (day and
+  month in any common order and separator) or implausible (future, more than a year old).
+- **Total:** the QR code's (a differing LLM total is noted), else the LLM's; review if it is
+  printed nowhere, or if amount handed over less change is not the total. Without a total, the
+  amount handed over less the change, always to review.
+- **Payment:** the user's card (by its last four digits, if printed) decides; else the QR code;
+  else the LLM's; else cash if change was given back; else unknown (review).
+- **Merchant:** a merchant rule (register id, pattern), else the LLM's (noted as a guess).
+- **Category:** a merchant rule's; else the LLM's suggestion, always to review.
+- **Description:** the merchant and the LLM's summary (or items).
+- `eval` scores recorded answers (`fixtures/private/llm/<name>.<model>.json`, written by
+  `llm --record`) through `extract`, per field: **right**, **wrong but sent to review**, or
+  **wrong and booked**; the last must stay at zero. Unit tests use answers built in code; no test
+  calls an LLM.
+- **Streaming** (`stream: true`): a thinking model sends nothing for minutes, which proxies
+  cut off; streamed, the connection carries data all along.
 
-**6c — Measure, then remove the rules:** `eval` gets the LLM extractor beside the rules and
-compares models and prompts on all fixtures (with timings). Once the LLM is at least as good as
-the rules: delete the rule extraction (total selection, items, payment keywords, merchant guess,
-keyword normalization), shrink the locale packs to country, currency, date order and QR parser,
-and remove `zettel-scan-ocrs`.
+**6c — Remove the rules:** once `extract` with 9b is at least as good as the rules (no wrong
+and booked fields): delete the rule extraction (total selection, items, payment keywords,
+merchant guess, keyword normalization, the locale packs but their QR parsers, which are all
+tried: a payload's format tells its country), `Config::locale_packs`, and `zettel-scan-ocrs`.
 
-**Done when:** `scan <photo>` prints the LLM's extraction with its checks; `eval` compares LLM and
-rules on the private fixtures (results in `docs/decisions.md`); the rule extraction is removed.
+**Done when:** `scan <photo>` prints the LLM's extraction with its checks; `eval` scores it with
+no wrong and booked field on the private fixtures (results in `docs/decisions.md`); the rule
+extraction is removed.
 
 ### Phase 7 — Booking backends (sans-IO): trait, JSON-Lines, Firefly
 Implement §4.4. Order matters: **trait + JSON-Lines first, Firefly second**, so the interface is
@@ -556,7 +561,7 @@ other spacing or case; updating a matched rule changes it instead of adding one.
       rule", both plainly on the screen (nothing on a timer).
   - **Settings:** backend (Firefly URL + token, test connection; JSONL file + photo folder),
     accounts for cash/debit/credit (from the backend if `AccountMode::FromBackend`), card last-4
-    mapping, locale packs, LLM endpoint (URL, model, output mode with "test connection"; a hosted
+    mapping, LLM endpoint (URL, model, output mode with "test connection"; a hosted
     endpoint only after the warning of §4.5), notifications, auto-book toggle. **Merchants:**
     the list of merchant rules, to rename, change the category or delete.
   - The UI reads `capabilities()` and adapts: hide attachments/tags/duplicate warnings when

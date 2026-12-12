@@ -9,6 +9,10 @@ fixtures from real receipts go in `private/` (gitignored, same layout), which th
   `scripts/fetch-paddle-models.sh`; with `--engine ocrs` after `scripts/fetch-ocrs-models.sh`):
   `zettel-scan-cli ocr <photo> > private/ocr/<name>.paddle.json`; `zettel-scan-cli qr <photo>`
   prints its QR payloads for the `expected` file.
+- `llm/<name>.<model>.json`: an LLM's recorded answer (`LlmAnswer`) to the `paddle` OCR result
+  of receipt `<name>`: `zettel-scan-cli llm private/ocr/<name>.paddle.json --llm-model <model>
+  --llm-record private/llm/<name>.<model>.json` (`docs/llm.md`; a `:` in the model's name
+  becomes `-`).
 - `expected/<name>.expected.json`: what the pipeline gets besides the OCR result, and the fields
   it must find:
 
@@ -45,4 +49,8 @@ result, once with the `qr_payloads` and once without (what the OCR alone gives),
 fields each parse got wrong and how many each engine got right. Besides the expected fields it
 checks the time (hour and minute) apart from the day, and whether the items add up to the
 expected total. A merchant counts as right if the expected name's words are in the parsed one
-(`HOFER` in `HOFER KG`).
+(`HOFER` in `HOFER KG`). Each recorded LLM answer is run through `extract` as the engine `paddle+<model>`.
+
+A wrong field counts as **caught** (`?`) if a blocking review reason sends the receipt to review,
+else as **booked** (`✗`): the summary gives right/caught/booked per field. The category's reasons
+do not count, since the fixtures have no merchant rules.

@@ -33,6 +33,17 @@ pub struct LocalePack {
     debit: Vec<Keyword>,
     credit: Vec<Keyword>,
     card_last4_patterns: Vec<Regex>,
+    payment_words: PaymentWords,
+}
+
+/// A pack's payment keywords as written in the pack (not normalized), e.g. to tell a model.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PaymentWords {
+    pub cash: Vec<String>,
+    /// Labels of the change given back.
+    pub change: Vec<String>,
+    pub debit: Vec<String>,
+    pub credit: Vec<String>,
 }
 
 impl LocalePack {
@@ -44,6 +55,11 @@ impl LocalePack {
     /// The ISO 4217 code of the country's currency, e.g. `EUR`.
     pub fn currency(&self) -> &str {
         &self.currency
+    }
+
+    /// The payment keywords as written in the pack.
+    pub fn payment_words(&self) -> &PaymentWords {
+        &self.payment_words
     }
 
     /// The formats dates are printed in, at least one.
@@ -421,6 +437,12 @@ impl TryFrom<RawPack> for LocalePack {
             return Err(PackError::NoTotalKeywords);
         }
         let payment = raw.payment;
+        let payment_words = PaymentWords {
+            cash: payment.cash.clone(),
+            change: payment.change.clone(),
+            debit: payment.debit.clone(),
+            credit: payment.credit.clone(),
+        };
         Ok(LocalePack {
             code: raw.code,
             currency: raw.currency,
@@ -446,6 +468,7 @@ impl TryFrom<RawPack> for LocalePack {
                 .into_iter()
                 .map(card_pattern)
                 .collect::<Result<_, _>>()?,
+            payment_words,
         })
     }
 }

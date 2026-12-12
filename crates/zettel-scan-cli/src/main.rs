@@ -3,6 +3,7 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, bail};
@@ -11,8 +12,12 @@ use image::{DynamicImage, ImageDecoder, ImageReader};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use zettel_scan_core::{
     config::Config,
+    extract,
+    llm::{Hints, LlmAnswer, receipt_text},
+    locale::LocaleSet,
     ocr::OcrResult,
     pipeline,
+    qr::ReceiptQrParser,
     receipt::{ParsedReceipt, ReceiptInput},
     rows,
 };
@@ -20,6 +25,7 @@ use zettel_scan_ocrs::Ocrs;
 use zettel_scan_paddle::Paddle;
 
 mod eval;
+mod llm;
 
 #[derive(Parser)]
 #[command(about)]
@@ -59,6 +65,8 @@ enum Command {
         parsing: Parsing,
     },
     /// Reads a photo of a receipt (OCR, QR codes), parses it and prints the ParsedReceipt JSON.
+    /// With an LLM: prints each step (OCR rows, QR codes, the LLM's answer, the rules' result)
+    /// and how long it took.
     Scan {
         /// The photo (JPEG or PNG).
         image: PathBuf,
@@ -66,6 +74,28 @@ enum Command {
         models: Models,
         #[command(flatten)]
         parsing: Parsing,
+        #[command(flatten)]
+        llm: llm::LlmArgs,
+    },
+    /// Asks an LLM to read a receipt from an OcrResult JSON file, and prints its rows, the LLM's
+    /// answer and the rules' result.
+    Llm {
+        /// The OcrResult JSON file.
+        path: PathBuf,
+        /// A QR code payload of the receipt; may be repeated.
+        #[arg(long = "qr")]
+        qr_payloads: Vec<String>,
+        #[command(flatten)]
+        parsing: Parsing,
+        #[command(flatten)]
+        llm: llm::LlmArgs,
+    },
+    /// Sends a small receipt to an LLM in each output mode and prints which give an answer.
+    LlmCheck {
+        #[command(flatten)]
+        parsing: Parsing,
+        #[command(flatten)]
+        llm: llm::LlmArgs,
     },
     /// Parses every fixture (fixtures/README.md) with each engine's OCR result, with and without
     /// its QR codes, and prints which fields each got wrong and a summary per engine.
@@ -163,22 +193,61 @@ struct Parsing {
 }
 
 impl Parsing {
-    fn parse(&self, input: &ReceiptInput) -> anyhow::Result<ParsedReceipt> {
-        let config = match &self.config {
+    fn config(&self) -> anyhow::Result<Config> {
+        Ok(match &self.config {
             Some(path) => toml::from_str(&read(path)?)
                 .with_context(|| format!("parsing {}", path.display()))?,
             None => Config {
                 locale_packs: vec!["at".to_owned(), "de".to_owned()],
                 ..Config::default()
             },
-        };
-        let locales = zettel_scan_locales::builtin_set(&config.locale_packs)
-            .context("loading the locale packs")?;
+        })
+    }
+
+    fn parse(&self, input: &ReceiptInput) -> anyhow::Result<ParsedReceipt> {
+        let config = self.config()?;
         let today = self
             .today
             .unwrap_or_else(|| TimeZone::UTC.to_datetime(Timestamp::now()).date());
-        Ok(pipeline::parse(input, &config, &locales, today))
+        Ok(pipeline::parse(input, &config, &locales(&config)?, today))
     }
+
+    fn extract(&self, input: &ReceiptInput, answer: &LlmAnswer) -> anyhow::Result<ParsedReceipt> {
+        let config = self.config()?;
+        let locales = locales(&config)?;
+        let parsers: Vec<&dyn ReceiptQrParser> = locales
+            .iter()
+            .filter_map(|locale| {
+                locale
+                    .qr_parser()
+                    .map(|parser| parser as &dyn ReceiptQrParser)
+            })
+            .collect();
+        Ok(extract::extract(
+            input,
+            answer,
+            &config,
+            &parsers,
+            locales.first().pack().currency(),
+            self.today(),
+        ))
+    }
+
+    fn today(&self) -> Date {
+        self.today
+            .unwrap_or_else(|| TimeZone::UTC.to_datetime(Timestamp::now()).date())
+    }
+
+    /// The configured LLM with `args` over it, and the hints for it; `None` if no model is set.
+    fn llm(&self, args: &llm::LlmArgs) -> anyhow::Result<Option<(llm::Llm, Hints)>> {
+        let config = self.config()?;
+        let hints = Hints::new(&locales(&config)?, Vec::new());
+        Ok(args.llm(config.llm)?.map(|llm| (llm, hints)))
+    }
+}
+
+fn locales(config: &Config) -> anyhow::Result<LocaleSet> {
+    zettel_scan_locales::builtin_set(&config.locale_packs).context("loading the locale packs")
 }
 
 fn main() -> anyhow::Result<()> {
@@ -210,18 +279,98 @@ fn main() -> anyhow::Result<()> {
             image,
             models,
             parsing,
+            llm: args,
         } => {
+            let llm = parsing.llm(&args)?;
             let reader = models.load()?;
             let image = open_image(&image)?;
+            let start = Instant::now();
+            let ocr = reader.recognize(&image)?;
+            let ocr_time = start.elapsed();
             let input = ReceiptInput {
-                ocr: reader.recognize(&image)?,
+                ocr,
                 qr_payloads: zettel_scan_qr::decode_image(&image),
                 captured_at: None,
             };
-            print_json(&parsing.parse(&input)?)
+            match llm {
+                Some((llm, hints)) => report(
+                    &input,
+                    Some(ocr_time),
+                    &llm,
+                    &hints,
+                    &parsing,
+                    args.record.as_deref(),
+                ),
+                None => print_json(&parsing.parse(&input)?),
+            }
+        }
+        Command::Llm {
+            path,
+            qr_payloads,
+            parsing,
+            llm: args,
+        } => {
+            let Some((llm, hints)) = parsing.llm(&args)? else {
+                bail!("no LLM: pass --llm-model or configure [llm]");
+            };
+            let input = ReceiptInput {
+                ocr: read_ocr(&path)?,
+                qr_payloads,
+                captured_at: None,
+            };
+            report(&input, None, &llm, &hints, &parsing, args.record.as_deref())
+        }
+        Command::LlmCheck { parsing, llm } => {
+            let Some((llm, hints)) = parsing.llm(&llm)? else {
+                bail!("no LLM: pass --llm-model or configure [llm]");
+            };
+            llm::check(llm, &hints)
         }
         Command::Eval { dir } => eval::run(&dir),
     }
+}
+
+/// Prints each step of reading `input`: its OCR rows (with how long OCR took, if given), its QR
+/// codes, the answer of `llm` (written to `record` if given), the receipt extracted from it and
+/// the rules' result.
+fn report(
+    input: &ReceiptInput,
+    ocr_time: Option<Duration>,
+    llm: &llm::Llm,
+    hints: &Hints,
+    parsing: &Parsing,
+    record: Option<&Path>,
+) -> anyhow::Result<()> {
+    match ocr_time {
+        Some(time) => println!("== OCR ({}, {:.1} s)", input.ocr.engine, time.as_secs_f32()),
+        None => println!("== OCR ({})", input.ocr.engine),
+    }
+    print_rows(&input.ocr)?;
+    println!("== QR codes: {}", input.qr_payloads.len());
+    for payload in &input.qr_payloads {
+        println!("{payload}");
+    }
+    let text = receipt_text(&rows::rebuild(&input.ocr));
+    let reading = llm.read(&text, hints)?;
+    if let Some(country) = &reading.country {
+        let (reply, code) = &country.answer;
+        println!(
+            "== Country ({}, {}): {reply:?} -> {}",
+            llm.config.model,
+            country.cost(),
+            code.as_deref().unwrap_or("none")
+        );
+    }
+    println!("== LLM ({}, {})", llm.config.model, reading.fields.cost());
+    print_json(&reading.fields.answer)?;
+    if let Some(path) = record {
+        let json = serde_json::to_string_pretty(&reading.fields.answer)?;
+        fs::write(path, json + "\n").with_context(|| format!("writing {}", path.display()))?;
+    }
+    println!("== Extracted");
+    print_json(&parsing.extract(input, &reading.fields.answer)?)?;
+    println!("== Rules");
+    print_json(&parsing.parse(input)?)
 }
 
 fn read(path: &Path) -> anyhow::Result<String> {

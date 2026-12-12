@@ -65,7 +65,7 @@ const DESCRIPTION_ITEMS: usize = 3;
 const DESCRIPTION_ITEM_CHARS: usize = 20;
 
 /// The description's maximum length in characters.
-const DESCRIPTION_MAX_CHARS: usize = 100;
+pub(crate) const DESCRIPTION_MAX_CHARS: usize = 100;
 
 /// Extracts the fields of the receipt in `input`, with the locale of `locales` that reads it
 /// best: the one whose QR parser reads a QR code, else the one with the fewest blocking review
@@ -176,7 +176,7 @@ fn parse_with(
 }
 
 impl<T> Field<T> {
-    fn new(value: T, source: FieldSource, confidence: f32) -> Self {
+    pub(crate) fn new(value: T, source: FieldSource, confidence: f32) -> Self {
         Field {
             value: Some(value),
             source,
@@ -184,7 +184,7 @@ impl<T> Field<T> {
         }
     }
 
-    fn none(source: FieldSource) -> Self {
+    pub(crate) fn none(source: FieldSource) -> Self {
         Field {
             value: None,
             source,
@@ -644,7 +644,7 @@ fn abbreviate(text: &str) -> String {
 }
 
 /// `text`, or its first `max - 1` characters and `…` if it is longer than `max`.
-fn truncate(text: &str, max: usize) -> String {
+pub(crate) fn truncate(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
     }
@@ -655,7 +655,7 @@ fn truncate(text: &str, max: usize) -> String {
 }
 
 /// `text` trimmed, with each run of whitespace replaced by one space.
-fn collapse_spaces(text: &str) -> String {
+pub(crate) fn collapse_spaces(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

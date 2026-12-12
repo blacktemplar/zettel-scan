@@ -49,4 +49,6 @@ replaced, have no recorded answers; they remain examples of OCR results.
 
 A wrong field counts as **caught** (`?`) if a blocking review reason sends the receipt to review,
 else as **booked** (`✗`): the summary gives right/caught/booked per field. The category's reasons
-do not count, since the fixtures have no merchant rules.
+do not count, since the fixtures have no merchant rules. Each row lists the reasons that send the
+receipt to review; a receipt with every field (but the items) right that goes to review all the
+same is a **false alarm**, counted per engine in the summary.

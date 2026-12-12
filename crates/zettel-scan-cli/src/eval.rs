@@ -130,18 +130,22 @@ impl Counts {
 
 /// Extracts every fixture under `dir` and `dir/private` from its PaddleOCR result and each
 /// recorded LLM answer (engine `paddle+MODEL`), with and without QR payloads; prints a table of
-/// the fields got wrong (`?` caught by review, `✗` booked) and per engine how many were right,
-/// caught and booked.
+/// the fields got wrong (`?` caught by review, `✗` booked) with the reasons for review, and per
+/// engine how many were right, caught and booked, and how many receipts with every field right
+/// went to review all the same (false alarms).
 pub(crate) fn run(dir: &Path) -> anyhow::Result<()> {
     let mut table = vec![
         ["receipt", "engine", "mode"]
             .into_iter()
             .chain(FIELDS)
+            .chain(["review"])
             .map(str::to_owned)
             .collect::<Vec<_>>(),
     ];
     // (engine, mode) → the counts per field.
     let mut summary: BTreeMap<(String, Mode), [Counts; FIELDS.len()]> = BTreeMap::new();
+    // (engine, mode) → the receipts with every field right, and those of them sent to review.
+    let mut alarms: BTreeMap<(String, Mode), (usize, usize)> = BTreeMap::new();
     for root in [dir.to_owned(), dir.join("private")] {
         for (name, fixture) in fixtures(&root)? {
             let ocr_path = root.join("ocr").join(format!("{name}.paddle.json"));
@@ -159,10 +163,20 @@ pub(crate) fn run(dir: &Path) -> anyhow::Result<()> {
                     for (count, outcome) in counts.iter_mut().zip(&outcomes) {
                         count.add(outcome);
                     }
+                    let reasons = review_reasons(&parsed);
+                    if is_all_right(&outcomes) {
+                        let (all_right, alarmed) =
+                            alarms.entry((engine.clone(), mode)).or_default();
+                        *all_right += 1;
+                        if !reasons.is_empty() {
+                            *alarmed += 1;
+                        }
+                    }
                     table.push(
                         [name.clone(), engine.clone(), mode.name().to_owned()]
                             .into_iter()
                             .chain(outcomes.iter().map(Outcome::cell))
+                            .chain([reasons.join(" ")])
                             .collect(),
                     );
                 }
@@ -175,10 +189,15 @@ pub(crate) fn run(dir: &Path) -> anyhow::Result<()> {
         ["engine", "mode"]
             .into_iter()
             .chain(FIELDS)
+            .chain(["false alarms"])
             .map(str::to_owned)
             .collect::<Vec<_>>(),
     ];
     for ((engine, mode), counts) in &summary {
+        let (all_right, alarmed) = alarms
+            .get(&(engine.clone(), *mode))
+            .copied()
+            .unwrap_or_default();
         totals.push(
             [engine.clone(), mode.name().to_owned()]
                 .into_iter()
@@ -187,10 +206,14 @@ pub(crate) fn run(dir: &Path) -> anyhow::Result<()> {
                         .iter()
                         .map(|count| format!("{}/{}/{}", count.right, count.caught, count.booked)),
                 )
+                .chain([format!("{alarmed} of {all_right}")])
                 .collect(),
         );
     }
-    println!("right/caught/booked of each field:");
+    println!(
+        "right/caught/booked of each field; false alarms: receipts with every field but the items \
+         right that went to review, of all such:"
+    );
     print_table(&totals);
     Ok(())
 }
@@ -289,15 +312,7 @@ fn check(expected: &Fields, parsed: &ParsedReceipt) -> [Outcome; FIELDS.len()] {
     let payment = parsed.payment.value.unwrap_or(PaymentMethod::Unknown);
     let items = &parsed.line_items;
     let sum: Decimal = items.iter().filter_map(|item| item.amount).sum();
-    // The fixtures have no merchant rules, so every receipt lacks a category; a user's rules
-    // give it, so the category's reasons do not count.
-    let review = parsed.review_reasons.iter().any(|reason| {
-        reason.is_blocking()
-            && !matches!(
-                reason,
-                ReviewReason::NoCategory | ReviewReason::CategorySuggested
-            )
-    });
+    let review = !review_reasons(parsed).is_empty();
     [
         Outcome::of(merchant_right, review, || shown(merchant)),
         Outcome::of(
@@ -339,6 +354,35 @@ fn words(text: &str) -> Vec<String> {
         .filter(|word| !word.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// The names of the blocking reasons that send `parsed` to review, e.g. `date_not_printed`. The
+/// fixtures have no merchant rules, so every receipt lacks a category; a user's rules give it, so
+/// the category's reasons do not count.
+fn review_reasons(parsed: &ParsedReceipt) -> Vec<String> {
+    parsed
+        .review_reasons
+        .iter()
+        .filter(|reason| {
+            reason.is_blocking()
+                && !matches!(
+                    reason,
+                    ReviewReason::NoCategory | ReviewReason::CategorySuggested
+                )
+        })
+        .filter_map(|reason| match serde_json::to_value(reason).ok()? {
+            serde_json::Value::String(name) => Some(name),
+            serde_json::Value::Object(fields) => fields.keys().next().cloned(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether every field but the items is right (items are rarely asked for).
+fn is_all_right(outcomes: &[Outcome; FIELDS.len()]) -> bool {
+    outcomes[..FIELDS.len() - 1]
+        .iter()
+        .all(|outcome| *outcome == Outcome::Right)
 }
 
 /// `value`, or `none`.

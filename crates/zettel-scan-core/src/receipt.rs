@@ -65,8 +65,8 @@ pub enum FieldSource {
     UserInput,
     /// The photo's metadata (such as when it was taken).
     Photo,
-    /// An enricher, by its id.
-    Enricher(String),
+    /// An LLM's answer.
+    Llm,
 }
 
 /// How a receipt was paid.
@@ -133,12 +133,20 @@ pub struct VatAmount {
 pub enum ReviewReason {
     /// No total was found.
     MissingTotal,
+    /// The LLM's total is printed nowhere on the receipt.
+    TotalNotPrinted,
+    /// The amount handed over less the change is not the total.
+    PaymentMismatch { paid: Decimal, total: Decimal },
+    /// No total was read; it is the amount handed over less the change.
+    TotalFromPayment,
     /// The total comes from OCR alone and its row was recognized with low confidence.
     LowConfidenceTotal,
     /// The QR code's total differs from the printed one; the QR code's is used.
     TotalMismatch { qr: Decimal, ocr: Decimal },
     /// No date was found, not even the photo's.
     MissingDate,
+    /// The LLM's date is printed nowhere on the receipt.
+    DateNotPrinted,
     /// The date is the photo's, none was found on the receipt.
     DateFromPhoto,
     /// The date found is in the future or more than a year old.
@@ -151,6 +159,8 @@ pub enum ReviewReason {
     MerchantGuess,
     /// No category was found.
     NoCategory,
+    /// The category is the LLM's suggestion.
+    CategorySuggested,
     /// The QR code marks a training receipt: nothing was sold.
     TrainingReceipt,
     /// The QR code marks a cancellation (storno) of an earlier sale.
@@ -163,6 +173,11 @@ impl ReviewReason {
     pub fn is_blocking(&self) -> bool {
         match self {
             ReviewReason::MissingTotal
+            | ReviewReason::TotalNotPrinted
+            | ReviewReason::PaymentMismatch { .. }
+            | ReviewReason::TotalFromPayment
+            | ReviewReason::DateNotPrinted
+            | ReviewReason::CategorySuggested
             | ReviewReason::LowConfidenceTotal
             | ReviewReason::MissingDate
             | ReviewReason::DateFromPhoto
@@ -202,7 +217,7 @@ mod tests {
     fn field_round_trips_through_json() {
         let field = Field {
             value: Some(PaymentMethod::DebitCard),
-            source: FieldSource::Enricher("llm".to_owned()),
+            source: FieldSource::Llm,
             confidence: 0.5,
         };
 
@@ -210,7 +225,7 @@ mod tests {
 
         assert_eq!(
             json,
-            json!({ "value": "debit_card", "source": { "enricher": "llm" }, "confidence": 0.5 })
+            json!({ "value": "debit_card", "source": "llm", "confidence": 0.5 })
         );
         assert_eq!(
             serde_json::from_value::<Field<PaymentMethod>>(json).unwrap(),

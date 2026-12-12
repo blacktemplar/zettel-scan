@@ -28,6 +28,11 @@ dev container, Ollama on the host is `http://host.docker.internal:11434/v1`
 
 - **`--llm-reasoning none`** turns off the thinking of models that think before answering (Qwen
   3.x): on a CPU, thinking takes minutes and thousands of tokens per receipt.
+- **Ollama's context length:** Ollama gives a model only 4096 tokens (prompt and reply) unless
+  told otherwise, on machines without much GPU memory. A receipt takes 700–1800 tokens and an
+  answer without thinking ~150, but thinking takes thousands: the reply is cut off before the
+  answer (`the server stopped the reply at its token limit`). For thinking, start Ollama with
+  `OLLAMA_CONTEXT_LENGTH=16384` (the OpenAI-compatible API cannot set it per request).
 - **Streaming:** every request asks for a streamed reply, so that the connection carries data
   while a model thinks (proxies cut off a silent one); on a terminal the CLI shows the tokens of
   thinking and of the answer so far. `--llm-timeout` (default 600 s) is how long it waits for

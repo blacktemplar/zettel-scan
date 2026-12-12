@@ -1,14 +1,19 @@
 //! Builders for test data.
 
-use std::str::FromStr;
+use std::{collections::HashMap, str::FromStr};
 
 use jiff::civil::{DateTime, date};
 use rust_decimal::Decimal;
 
 use crate::{
+    backends::{BookedReceipt, ReceiptSource},
+    config::AccountRef,
+    flow::{Flow, FlowError, IoOp, IoResult},
     ocr::{BBox, OcrFragment, OcrResult, SchemaVersion},
     qr::{QrPayment, QrPaymentMethod, QrReceiptData, QrReceiptKind, ReceiptQrParser},
-    receipt::{ReceiptInput, VatAmount},
+    receipt::{
+        CardLast4, Field, FieldSource, ParsedReceipt, PaymentMethod, ReceiptInput, VatAmount,
+    },
 };
 
 /// The amount of `text`, e.g. `"12.34"`.
@@ -220,5 +225,188 @@ pub(crate) struct FakeQrParser(pub(crate) QrReceiptData);
 impl ReceiptQrParser for FakeQrParser {
     fn parse(&self, payload: &str) -> Option<QrReceiptData> {
         (payload == "qr").then(|| self.0.clone())
+    }
+}
+
+/// Runs `flow`, answering its operations with `results` in order: the operations it asked for and
+/// its output.
+///
+/// # Panics
+///
+/// If the flow asks for more operations than there are results, or for fewer.
+pub(crate) fn run_scripted<T: 'static>(
+    flow: Flow<T>,
+    results: impl IntoIterator<Item = IoResult>,
+) -> (Vec<IoOp>, Result<T, FlowError>) {
+    let mut results = results.into_iter();
+    let mut ops = Vec::new();
+    let output = flow.run(|op| {
+        let result = results
+            .next()
+            .unwrap_or_else(|| panic!("no result scripted for {op:?}"));
+        ops.push(op);
+        result
+    });
+    assert!(results.next().is_none(), "results left over");
+    (ops, output)
+}
+
+/// A file system in memory performing [`IoOp`]s; a blob is written as its handle's bytes.
+#[derive(Debug, Default)]
+pub(crate) struct MemoryFiles {
+    pub(crate) files: HashMap<String, Vec<u8>>,
+}
+
+impl MemoryFiles {
+    pub(crate) fn perform(&mut self, op: IoOp) -> IoResult {
+        match op {
+            IoOp::ReadFile { path } => match self.files.get(&path) {
+                Some(contents) => IoResult::FileContents(contents.clone()),
+                None => IoResult::FileMissing,
+            },
+            IoOp::AppendFile { path, data } => {
+                self.files.entry(path).or_default().extend(data);
+                IoResult::FileWritten
+            }
+            IoOp::WriteBlob { path, blob } => {
+                self.files.insert(path, blob.0.into_bytes());
+                IoResult::FileWritten
+            }
+        }
+    }
+
+    /// The file at `path` as text.
+    pub(crate) fn text(&self, path: &str) -> &str {
+        std::str::from_utf8(&self.files[path]).unwrap()
+    }
+}
+
+/// An account named `name` with the id `id`.
+pub(crate) fn account(id: &str, name: &str) -> AccountRef {
+    AccountRef {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+/// Builds a [`ParsedReceipt`]: by default of the LLM, with nothing found and no review reasons,
+/// in EUR.
+#[derive(Debug)]
+pub(crate) struct ParsedBuilder(ParsedReceipt);
+
+impl ParsedBuilder {
+    pub(crate) fn new() -> Self {
+        ParsedBuilder(ParsedReceipt {
+            merchant: Field::none(FieldSource::Llm),
+            date: Field::none(FieldSource::Llm),
+            total: Field::none(FieldSource::Llm),
+            currency: "EUR".to_owned(),
+            payment: Field::none(FieldSource::Llm),
+            card_last4: None,
+            line_items: Vec::new(),
+            vat_breakdown: Vec::new(),
+            category: Field::none(FieldSource::Llm),
+            description: String::new(),
+            review_reasons: Vec::new(),
+        })
+    }
+
+    /// With merchant, date and total found, so that it can be booked given an account.
+    pub(crate) fn complete() -> Self {
+        Self::new()
+            .merchant("SPAR")
+            .date(date(2026, 12, 10).at(14, 30, 0, 0))
+            .total("12.34")
+    }
+
+    pub(crate) fn merchant(mut self, merchant: &str) -> Self {
+        self.0.merchant = Field::new(merchant.to_owned(), FieldSource::Llm, 1.0);
+        self
+    }
+
+    pub(crate) fn date(mut self, date: DateTime) -> Self {
+        self.0.date = Field::new(date, FieldSource::Llm, 1.0);
+        self
+    }
+
+    pub(crate) fn total(mut self, total: &str) -> Self {
+        self.0.total = Field::new(amount(total), FieldSource::Llm, 1.0);
+        self
+    }
+
+    pub(crate) fn payment(mut self, payment: PaymentMethod) -> Self {
+        self.0.payment = Field::new(payment, FieldSource::Llm, 1.0);
+        self
+    }
+
+    pub(crate) fn card(mut self, last4: &str) -> Self {
+        self.0.card_last4 = CardLast4::new(last4);
+        self
+    }
+
+    pub(crate) fn category(mut self, category: &str) -> Self {
+        self.0.category = Field::new(category.to_owned(), FieldSource::Llm, 1.0);
+        self
+    }
+
+    pub(crate) fn build(self) -> ParsedReceipt {
+        self.0
+    }
+}
+
+/// Builds a [`BookedReceipt`]: by default 12.34 EUR at SPAR on 2026-12-10 14:30, from the account
+/// `cash`, with the receipt id `r1`.
+#[derive(Debug)]
+pub(crate) struct BookedBuilder(BookedReceipt);
+
+impl BookedBuilder {
+    pub(crate) fn new() -> Self {
+        BookedBuilder(BookedReceipt {
+            date: date(2026, 12, 10).at(14, 30, 0, 0),
+            amount: amount("12.34"),
+            currency: "EUR".to_owned(),
+            account: account("cash", "Cash"),
+            merchant: "SPAR".to_owned(),
+            category: None,
+            description: String::new(),
+            line_items: Vec::new(),
+            tags: Vec::new(),
+            source: source(),
+        })
+    }
+
+    pub(crate) fn receipt_id(mut self, id: &str) -> Self {
+        self.0.source.receipt_id = id.to_owned();
+        self
+    }
+
+    pub(crate) fn date(mut self, date: DateTime) -> Self {
+        self.0.date = date;
+        self
+    }
+
+    pub(crate) fn amount(mut self, total: &str) -> Self {
+        self.0.amount = amount(total);
+        self
+    }
+
+    pub(crate) fn category(mut self, category: &str) -> Self {
+        self.0.category = Some(category.to_owned());
+        self
+    }
+
+    pub(crate) fn build(self) -> BookedReceipt {
+        self.0
+    }
+}
+
+/// A [`ReceiptSource`] with the receipt id `r1`.
+pub(crate) fn source() -> ReceiptSource {
+    ReceiptSource {
+        receipt_id: "r1".to_owned(),
+        app_version: "0.1.0".to_owned(),
+        ocr_engine: "test".to_owned(),
+        llm_model: None,
+        qr_code: false,
     }
 }

@@ -2,8 +2,10 @@
 
 #![forbid(unsafe_code)]
 
+pub mod backends;
 pub mod config;
 pub mod extract;
+pub mod flow;
 pub mod http;
 pub mod llm;
 pub mod ocr;

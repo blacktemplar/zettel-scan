@@ -112,6 +112,23 @@ that writes, without its headers; it stops there, as the next ones need its resp
 A check (`scripts/check-firefly-confined.sh`, a hook) fails if Firefly is mentioned outside its
 module, the backend selection (`config.rs`, `backends.rs`, the CLI's `book.rs`) and docs.
 
+## Booking from the CLI
+
+`scan <photo> --book` saves the extracted receipt and its photo as pending
+(`$XDG_DATA_HOME/zettel-scan/pending/<id>.json` and `.jpg`, or `--pending <dir>`), then tries to
+book it. A receipt with a blocking review reason or a possible duplicate stays pending, and so
+does one of a dry run; the output says how to book it:
+
+```sh
+zettel-scan-cli book                      # the pending receipts and why they wait
+zettel-scan-cli book <id> --config c.toml --dry-run --confirm --category Drugstore
+zettel-scan-cli book <id> --config c.toml --confirm --merchant BIPA --category Drugstore
+```
+
+`book <id>` books the saved receipt as it was reviewed: no OCR or LLM runs again. `--merchant`,
+`--category`, `--payment` and `--total` correct it (and settle the review reasons about them);
+`--confirm` books it despite the others. Once booked, the pending files are removed.
+
 ## Writing a backend
 
 1. A module under `crates/zettel-scan-core/src/backends/` with a type implementing

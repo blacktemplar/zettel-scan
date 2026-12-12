@@ -65,7 +65,7 @@ enum Command {
         #[command(flatten)]
         llm: llm::LlmArgs,
         #[command(flatten)]
-        booking: book::BookArgs,
+        booking: book::ScanBooking,
     },
     /// Asks an LLM to read a receipt from an OcrResult JSON file, and prints its rows, the LLM's
     /// answer and the receipt extracted from it.
@@ -93,6 +93,16 @@ enum Command {
         /// The fixtures directory; its `private` subdirectory is read too.
         #[arg(default_value = "fixtures")]
         dir: PathBuf,
+    },
+    /// Books a receipt `scan --book` saved without booking it, with no new OCR or LLM run; lists
+    /// the receipts waiting without an id.
+    Book {
+        /// The receipt's id, as `scan --book` printed it.
+        id: Option<String>,
+        #[command(flatten)]
+        parsing: Parsing,
+        #[command(flatten)]
+        review: book::Review,
     },
     /// Prints the accounts and categories of the configured backend (`[backend]`); reads only.
     Backend {
@@ -245,6 +255,7 @@ fn main() -> anyhow::Result<()> {
             llm: args,
             booking,
         } => {
+            booking.check()?;
             let llm = parsing.llm(&args)?;
             let reader = models.load()?;
             let image = open_image(&image)?;
@@ -276,7 +287,7 @@ fn main() -> anyhow::Result<()> {
                 llm_model: llm.config.model.clone(),
                 qr_code: !input.qr_payloads.is_empty(),
             };
-            book::book(&booking, &config, &parsed, source, Some(jpeg(&receipt)?))
+            book::scan(&booking, &config, parsed, source, jpeg(&receipt)?)
         }
         Command::Llm {
             path,
@@ -312,6 +323,11 @@ fn main() -> anyhow::Result<()> {
         Command::Eval { dir } => eval::run(&dir),
         Command::Export { path } => book::export(&path),
         Command::Backend { parsing } => book::show(&parsing.config()?),
+        Command::Book {
+            id,
+            parsing,
+            review,
+        } => book::pending(id.as_deref(), &review, &parsing.config()?),
     }
 }
 

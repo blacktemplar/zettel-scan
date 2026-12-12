@@ -4,14 +4,16 @@ use std::{
     env,
     fs::{self, OpenOptions},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
 use anyhow::{Context, bail};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use jiff::Timestamp;
 use reqwest::blocking::Client;
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
 use zettel_scan_core::{
     backends::{
         BookedReceipt, LedgerBackend, ReceiptEdits, ReceiptSource,
@@ -21,29 +23,104 @@ use zettel_scan_core::{
     config::{BackendConfig, Config},
     flow::{BlobRef, Flow, IoOp, IoResult},
     http::{Body, HttpRequest, HttpResponse, Method},
-    receipt::{ParsedReceipt, ReviewReason},
+    receipt::{ParsedReceipt, PaymentMethod, ReviewReason},
 };
 
 use crate::http;
 
 #[derive(Args)]
-pub(crate) struct BookArgs {
+pub(crate) struct ScanBooking {
     /// Books the receipt to the configured backend (`[backend]`). One that needs review is booked
-    /// only with --confirm.
+    /// only with --confirm; one not booked is saved to book later (`book`).
     #[arg(long)]
     book: bool,
-    /// Books the receipt even if it needs review: you checked what is printed.
-    #[arg(long, requires = "book")]
+    #[command(flatten)]
+    review: Review,
+}
+
+/// How to book a receipt: the user's review of it.
+#[derive(Args)]
+pub(crate) struct Review {
+    /// Books the receipt even if it needs review: you checked it.
+    #[arg(long)]
     confirm: bool,
     /// Prints what would be written instead of writing it.
-    #[arg(long, requires = "book")]
+    #[arg(long)]
     dry_run: bool,
     /// The merchant to book, over the one read.
-    #[arg(long, requires = "book")]
+    #[arg(long)]
     merchant: Option<String>,
     /// The category to book, over the one suggested.
-    #[arg(long, requires = "book")]
+    #[arg(long)]
     category: Option<String>,
+    /// The payment method, over the one read (decides the account unless the card is known).
+    #[arg(long, value_enum)]
+    payment: Option<Payment>,
+    /// The total to book, over the one read.
+    #[arg(long)]
+    total: Option<Decimal>,
+    /// The directory of the receipts waiting to be booked; default:
+    /// `$XDG_DATA_HOME/zettel-scan/pending`, else `~/.local/share/zettel-scan/pending`.
+    #[arg(long)]
+    pending: Option<PathBuf>,
+}
+
+impl Review {
+    fn edits(&self) -> ReceiptEdits {
+        ReceiptEdits {
+            merchant: self.merchant.clone(),
+            category: self.category.clone(),
+            payment: self.payment.map(PaymentMethod::from),
+            total: self.total,
+            ..ReceiptEdits::default()
+        }
+    }
+
+    fn pending_dir(&self) -> anyhow::Result<PathBuf> {
+        if let Some(dir) = &self.pending {
+            return Ok(dir.clone());
+        }
+        let data = match env::var_os("XDG_DATA_HOME").filter(|dir| !dir.is_empty()) {
+            Some(dir) => PathBuf::from(dir),
+            None => match env::var_os("HOME") {
+                Some(home) => PathBuf::from(home).join(".local/share"),
+                None => bail!("neither XDG_DATA_HOME nor HOME is set; pass --pending"),
+            },
+        };
+        Ok(data.join("zettel-scan/pending"))
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Payment {
+    Cash,
+    DebitCard,
+    CreditCard,
+}
+
+impl From<Payment> for PaymentMethod {
+    fn from(payment: Payment) -> Self {
+        match payment {
+            Payment::Cash => PaymentMethod::Cash,
+            Payment::DebitCard => PaymentMethod::DebitCard,
+            Payment::CreditCard => PaymentMethod::CreditCard,
+        }
+    }
+}
+
+impl ScanBooking {
+    /// Checks that no option of booking is given without `--book`.
+    pub(crate) fn check(&self) -> anyhow::Result<()> {
+        let review = &self.review;
+        let options = review.confirm
+            || review.dry_run
+            || review.edits() != ReceiptEdits::default()
+            || review.pending.is_some();
+        if options && !self.book {
+            bail!("--confirm, --dry-run, the corrections and --pending need --book");
+        }
+        Ok(())
+    }
 }
 
 /// What is known of where a receipt came from, but its id.
@@ -53,46 +130,203 @@ pub(crate) struct Source {
     pub(crate) qr_code: bool,
 }
 
+/// A receipt waiting to be booked: `<id>.json` in the pending directory, its photo `<id>.jpg`.
+#[derive(Serialize, Deserialize)]
+struct Pending {
+    source: ReceiptSource,
+    parsed: ParsedReceipt,
+}
+
 /// The handle of the photo in the booking flows.
 const PHOTO: &str = "photo";
 
-/// Books `parsed` (with its photo, a JPEG, if given) as `args` say; nothing without `--book`.
+/// Books the scanned receipt `parsed` (with its photo, a JPEG) as `args` say; nothing without
+/// `--book`. It is saved to the pending directory first, and removed from it once booked.
 ///
 /// # Errors
 ///
-/// If no backend is configured, the receipt lacks a value, needs review without `--confirm`,
-/// or the backend fails.
-pub(crate) fn book(
-    args: &BookArgs,
+/// If the receipt cannot be saved, no backend is configured, the receipt lacks a value, or the
+/// backend fails.
+pub(crate) fn scan(
+    args: &ScanBooking,
     config: &Config,
-    parsed: &ParsedReceipt,
+    parsed: ParsedReceipt,
     source: Source,
-    photo: Option<Vec<u8>>,
+    photo: Vec<u8>,
 ) -> anyhow::Result<()> {
     if !args.book {
         return Ok(());
     }
+    let pending = Pending {
+        source: ReceiptSource {
+            receipt_id: receipt_id(),
+            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            ocr_engine: source.ocr_engine,
+            llm_model: Some(source.llm_model),
+            qr_code: source.qr_code,
+        },
+        parsed,
+    };
+    let dir = args.review.pending_dir()?;
+    let (json, jpeg) = paths(&dir, &pending.source.receipt_id);
+    fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    fs::write(&json, serde_json::to_string_pretty(&pending)? + "\n")
+        .with_context(|| format!("writing {}", json.display()))?;
+    fs::write(&jpeg, &photo).with_context(|| format!("writing {}", jpeg.display()))?;
+    settle(&args.review, config, &pending, Some(photo), &dir)
+}
+
+/// Books the pending receipt `id` as `review` says, or lists the pending receipts without one.
+///
+/// # Errors
+///
+/// If the receipt cannot be read, no backend is configured, the receipt lacks a value, or the
+/// backend fails.
+pub(crate) fn pending(id: Option<&str>, review: &Review, config: &Config) -> anyhow::Result<()> {
+    let dir = review.pending_dir()?;
+    let Some(id) = id else {
+        return list(&dir);
+    };
+    let (json, jpeg) = paths(&dir, id);
+    let text = fs::read_to_string(&json).with_context(|| {
+        format!(
+            "reading {} (`book` lists the pending receipts)",
+            json.display()
+        )
+    })?;
+    let pending: Pending =
+        serde_json::from_str(&text).with_context(|| format!("parsing {}", json.display()))?;
+    let photo = match fs::read(&jpeg) {
+        Ok(photo) => Some(photo),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).with_context(|| format!("reading {}", jpeg.display())),
+    };
+    print!("{}", serde_json::to_string_pretty(&pending.parsed)? + "\n");
+    settle(review, config, &pending, photo, &dir)
+}
+
+/// The receipt file and photo of the pending receipt `id` in `dir`.
+fn paths(dir: &Path, id: &str) -> (PathBuf, PathBuf) {
+    (
+        dir.join(format!("{id}.json")),
+        dir.join(format!("{id}.jpg")),
+    )
+}
+
+/// Prints the pending receipts in `dir`, oldest first, with why they wait.
+fn list(dir: &Path) -> anyhow::Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            println!("no pending receipts in {}", dir.display());
+            return Ok(());
+        }
+        Err(error) => return Err(error).with_context(|| format!("reading {}", dir.display())),
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<_, _>>()
+        .with_context(|| format!("reading {}", dir.display()))?;
+    paths.retain(|path| {
+        path.extension()
+            .is_some_and(|extension| extension == "json")
+    });
+    paths.sort();
+    if paths.is_empty() {
+        println!("no pending receipts in {}", dir.display());
+    }
+    for path in paths {
+        let text =
+            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        let pending: Pending =
+            serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        let parsed = &pending.parsed;
+        let show = |value: Option<String>| value.unwrap_or_else(|| "?".to_owned());
+        let reasons: Vec<String> = parsed
+            .review_reasons
+            .iter()
+            .filter(|reason| reason.is_blocking())
+            .map(|reason| serde_json::to_string(reason).unwrap_or_default())
+            .collect();
+        println!(
+            "{}  {}  {}  {}  {}",
+            pending.source.receipt_id,
+            show(parsed.date.value.map(|date| date.to_string())),
+            show(
+                parsed
+                    .total
+                    .value
+                    .map(|total| format!("{total} {}", parsed.currency))
+            ),
+            show(parsed.merchant.value.clone()),
+            reasons.join(" "),
+        );
+    }
+    Ok(())
+}
+
+/// Books `pending` as `review` says, and removes it from `dir` once booked; else says how to
+/// book it later.
+fn settle(
+    review: &Review,
+    config: &Config,
+    pending: &Pending,
+    photo: Option<Vec<u8>>,
+    dir: &Path,
+) -> anyhow::Result<()> {
+    let id = &pending.source.receipt_id;
+    let later = || {
+        println!(
+            "saved as {id}: book it with `zettel-scan-cli book {id} --confirm` (with --config, \
+             and --merchant, --category, --payment or --total to correct)"
+        );
+    };
+    match attempt(review, config, pending, photo)? {
+        Outcome::Booked => {
+            let (json, jpeg) = paths(dir, id);
+            for path in [json, jpeg] {
+                match fs::remove_file(&path) {
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                        return Err(error).with_context(|| format!("removing {}", path.display()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Outcome::NotBooked => later(),
+    }
+    Ok(())
+}
+
+/// Whether [`attempt`] booked the receipt.
+enum Outcome {
+    Booked,
+    /// It needs review, or the run was dry.
+    NotBooked,
+}
+
+/// Books `pending` (with its photo, a JPEG, if given) as `review` says.
+///
+/// # Errors
+///
+/// If no backend is configured, the receipt lacks a value, or the backend fails.
+fn attempt(
+    review: &Review,
+    config: &Config,
+    pending: &Pending,
+    photo: Option<Vec<u8>>,
+) -> anyhow::Result<Outcome> {
     let backend = backend(config)?;
-    let edits = ReceiptEdits {
-        merchant: args.merchant.clone(),
-        category: args.category.clone(),
-        ..ReceiptEdits::default()
-    };
-    let source = ReceiptSource {
-        receipt_id: receipt_id(),
-        app_version: env!("CARGO_PKG_VERSION").to_owned(),
-        ocr_engine: source.ocr_engine,
-        llm_model: Some(source.llm_model),
-        qr_code: source.qr_code,
-    };
-    let receipt = BookedReceipt::new(parsed, &edits, config, source)?;
+    let edits = review.edits();
+    let receipt = BookedReceipt::new(&pending.parsed, &edits, config, pending.source.clone())?;
     println!("== Booking ({})", backend.id());
     print!("{}", serde_json::to_string_pretty(&receipt)? + "\n");
 
-    let mut io = Io::new(photo, args.dry_run)?;
+    let mut io = Io::new(photo, review.dry_run)?;
     // Reads only, so run in a dry run too.
     let duplicates = run(backend.find_duplicates(&receipt), &mut io)?.unwrap_or_default();
-    let mut reasons: Vec<ReviewReason> = parsed
+    let mut reasons: Vec<ReviewReason> = pending
+        .parsed
         .review_reasons
         .iter()
         .filter(|reason| reason.is_blocking() && !resolved(reason, &edits))
@@ -103,20 +337,23 @@ pub(crate) fn book(
             bookings: duplicates,
         });
     }
-    if !reasons.is_empty() && !args.confirm {
-        bail!(
-            "not booked: it needs review ({}); check it and book it with --confirm, with \
-             --merchant or --category to correct those",
+    if !reasons.is_empty() && !review.confirm {
+        println!(
+            "not booked: it needs review ({})",
             serde_json::to_string(&reasons)?
         );
+        return Ok(Outcome::NotBooked);
     }
     let photo = io.photo.is_some().then(|| BlobRef(PHOTO.to_owned()));
-    match (run(backend.book(&receipt, photo), &mut io)?, args.dry_run) {
-        (Some(id), false) => println!("booked as {id}"),
+    match (run(backend.book(&receipt, photo), &mut io)?, review.dry_run) {
+        (Some(id), false) => {
+            println!("booked as {id}");
+            return Ok(Outcome::Booked);
+        }
         (Some(id), true) => println!("would be booked as {id}"),
         (None, _) => println!("dry run: stopped there, as the next steps need its response"),
     }
-    Ok(())
+    Ok(Outcome::NotBooked)
 }
 
 /// The categories of the configured backend for the LLM to choose from, if `args` book.
@@ -124,7 +361,7 @@ pub(crate) fn book(
 /// # Errors
 ///
 /// If no backend is configured or it fails.
-pub(crate) fn categories(args: &BookArgs, config: &Config) -> anyhow::Result<Vec<String>> {
+pub(crate) fn categories(args: &ScanBooking, config: &Config) -> anyhow::Result<Vec<String>> {
     if !args.book {
         return Ok(Vec::new());
     }
@@ -159,6 +396,12 @@ fn resolved(reason: &ReviewReason, edits: &ReceiptEdits) -> bool {
     match reason {
         ReviewReason::NoCategory | ReviewReason::CategorySuggested => edits.category.is_some(),
         ReviewReason::MerchantGuess => edits.merchant.is_some(),
+        ReviewReason::UnknownPayment | ReviewReason::AmbiguousPayment => edits.payment.is_some(),
+        ReviewReason::MissingTotal
+        | ReviewReason::TotalNotPrinted
+        | ReviewReason::PaymentMismatch { .. }
+        | ReviewReason::TotalFromPayment
+        | ReviewReason::TotalMismatch { .. } => edits.total.is_some(),
         _ => false,
     }
 }

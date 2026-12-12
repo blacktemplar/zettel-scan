@@ -522,7 +522,9 @@ transaction. The booking id is the transaction's id; `update` reads its journal 
 - `scan <photo> --book [--dry-run] [--confirm]` (done): the whole flow from a photo to the
   backend configured in `[backend]`; `--dry-run` prints the writes (for Firefly the first request
   that writes). With `--book` the LLM chooses among the backend's categories. `backend` lists the
-  backend's accounts and categories. A receipt that needs review is booked only with `--confirm` (and `--merchant`/`--category` to correct).
+  backend's accounts and categories. A receipt not booked stays pending (saved with its photo);
+  `book <id>` books it as reviewed, without running OCR or the LLM again. A receipt that needs
+  review is booked only with `--confirm` (and `--merchant`/`--category` to correct).
 
 **Done when:** both backends pass the same shared contract test suite (book → find_duplicates
 finds it → update applies) using scripted I/O; Firefly error paths (401, 422 with message surfaced)

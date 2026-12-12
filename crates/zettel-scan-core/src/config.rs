@@ -68,6 +68,11 @@ pub enum BackendConfig {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         photo_dir: Option<String>,
     },
+    /// A Firefly III instance (see [`crate::backends::firefly`]); its access token is a secret.
+    Firefly {
+        /// Its URL, such as `https://firefly.example.org`.
+        base_url: String,
+    },
 }
 
 /// An ISO 4217 currency code: three uppercase ASCII letters.

@@ -23,6 +23,7 @@ use zettel_scan_paddle::Paddle;
 
 mod book;
 mod eval;
+mod http;
 mod llm;
 
 #[derive(Parser)]
@@ -92,6 +93,11 @@ enum Command {
         /// The fixtures directory; its `private` subdirectory is read too.
         #[arg(default_value = "fixtures")]
         dir: PathBuf,
+    },
+    /// Prints the accounts and categories of the configured backend (`[backend]`); reads only.
+    Backend {
+        #[command(flatten)]
+        parsing: Parsing,
     },
     /// Prints the bookings of a JSON Lines file (the `json_lines` backend) as CSV.
     Export {
@@ -254,11 +260,14 @@ fn main() -> anyhow::Result<()> {
             let image_url = (megapixels > 0.0)
                 .then(|| llm::image_url(&receipt, megapixels))
                 .transpose()?;
+            let config = parsing.config()?;
+            let categories = book::categories(&booking, &config)?;
             let parsed = report(
                 &input,
                 Some(ocr_time),
                 &llm,
                 image_url.as_deref(),
+                &categories,
                 &parsing,
                 args.record.as_deref(),
             )?;
@@ -267,13 +276,7 @@ fn main() -> anyhow::Result<()> {
                 llm_model: llm.config.model.clone(),
                 qr_code: !input.qr_payloads.is_empty(),
             };
-            book::book(
-                &booking,
-                &parsing.config()?,
-                &parsed,
-                source,
-                Some(jpeg(&receipt)?),
-            )
+            book::book(&booking, &config, &parsed, source, Some(jpeg(&receipt)?))
         }
         Command::Llm {
             path,
@@ -294,23 +297,33 @@ fn main() -> anyhow::Result<()> {
             {
                 bail!("--llm-image needs the photo: use scan");
             }
-            report(&input, None, &llm, None, &parsing, args.record.as_deref())?;
+            report(
+                &input,
+                None,
+                &llm,
+                None,
+                &[],
+                &parsing,
+                args.record.as_deref(),
+            )?;
             Ok(())
         }
         Command::LlmCheck { parsing, llm } => llm::check(parsing.llm(&llm)?),
         Command::Eval { dir } => eval::run(&dir),
         Command::Export { path } => book::export(&path),
+        Command::Backend { parsing } => book::show(&parsing.config()?),
     }
 }
 
 /// Prints each step of reading `input`: its OCR rows (with how long OCR took, if given), its QR
-/// codes, the answer of `llm` (written to `record` if given) and the receipt extracted from it,
-/// which it returns.
+/// codes, the answer of `llm` (choosing among `categories`; written to `record` if given) and the
+/// receipt extracted from it, which it returns.
 fn report(
     input: &ReceiptInput,
     ocr_time: Option<Duration>,
     llm: &llm::Llm,
     image_url: Option<&str>,
+    categories: &[String],
     parsing: &Parsing,
     record: Option<&Path>,
 ) -> anyhow::Result<ParsedReceipt> {
@@ -324,7 +337,7 @@ fn report(
         println!("{payload}");
     }
     let text = receipt_text(&rows::rebuild(&input.ocr));
-    let asked = llm.read(&text, image_url)?;
+    let asked = llm.read(&text, image_url, categories)?;
     println!("== LLM ({}, {})", llm.config.model, asked.cost());
     print_json(&asked.answer)?;
     if let Some(path) = record {

@@ -3,8 +3,13 @@
 
 use std::fmt;
 
+use crate::{
+    backends::BookingId,
+    http::{HttpRequest, HttpResponse},
+};
+
 /// An I/O operation for the caller to perform.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum IoOp {
     /// Read the whole file: [`IoResult::FileContents`], or [`IoResult::FileMissing`] if there is
     /// none.
@@ -13,6 +18,8 @@ pub enum IoOp {
     AppendFile { path: String, data: Vec<u8> },
     /// Write the blob to the file, replacing it if present: [`IoResult::FileWritten`].
     WriteBlob { path: String, blob: BlobRef },
+    /// Send the request: [`IoResult::Http`] with the response, whatever its status.
+    Http(HttpRequest),
 }
 
 /// The result of an [`IoOp`].
@@ -21,6 +28,7 @@ pub enum IoResult {
     FileContents(Vec<u8>),
     FileMissing,
     FileWritten,
+    Http(HttpResponse),
     /// The operation failed; the message says why.
     Failed(String),
 }
@@ -69,6 +77,15 @@ impl<T: 'static> Flow<T> {
             Flow::Io(op, next) => Flow::io(op, move |result| next.resume(result).and_then(then)),
             Flow::Done(value) => then(value),
             Flow::Failed(error) => Flow::Failed(error),
+        }
+    }
+
+    /// This flow with `f` applied to its failure.
+    pub fn map_err(self, f: impl FnOnce(FlowError) -> FlowError + Send + 'static) -> Self {
+        match self {
+            Flow::Io(op, next) => Flow::io(op, move |result| next.resume(result).map_err(f)),
+            Flow::Done(value) => Flow::Done(value),
+            Flow::Failed(error) => Flow::Failed(f(error)),
         }
     }
 
@@ -123,6 +140,14 @@ pub fn write_blob(path: String, blob: BlobRef) -> Flow<()> {
     Flow::io(IoOp::WriteBlob { path, blob }, written("WriteBlob"))
 }
 
+/// Sends `request`: its response, whatever the status.
+pub fn http(request: HttpRequest) -> Flow<HttpResponse> {
+    Flow::io(IoOp::Http(request), |result| match result {
+        IoResult::Http(response) => Flow::Done(response),
+        other => Flow::Failed(FlowError::unexpected("Http", other)),
+    })
+}
+
 fn written(op: &'static str) -> impl FnOnce(IoResult) -> Flow<()> + Send {
     move |result| match result {
         IoResult::FileWritten => Flow::Done(()),
@@ -143,6 +168,13 @@ pub enum FlowError {
     Corrupt(String),
     /// No booking has this id.
     UnknownBooking(String),
+    /// The backend refused a request; the message says why.
+    Rejected { status: u16, message: String },
+    /// The receipt was booked, but its photo could not be attached.
+    NotAttached {
+        booking: BookingId,
+        error: Box<FlowError>,
+    },
 }
 
 impl FlowError {
@@ -167,6 +199,15 @@ impl fmt::Display for FlowError {
             FlowError::Unsupported => f.write_str("the backend does not support this"),
             FlowError::Corrupt(message) => write!(f, "the backend's data is corrupt: {message}"),
             FlowError::UnknownBooking(id) => write!(f, "no booking has the id {id:?}"),
+            FlowError::Rejected { status, message } => {
+                write!(f, "the backend refused the request ({status}): {message}")
+            }
+            FlowError::NotAttached { booking, error } => {
+                write!(
+                    f,
+                    "booked as {booking}, but the photo was not attached: {error}"
+                )
+            }
         }
     }
 }

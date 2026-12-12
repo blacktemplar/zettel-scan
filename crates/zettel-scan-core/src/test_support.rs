@@ -272,6 +272,7 @@ impl MemoryFiles {
                 self.files.insert(path, blob.0.into_bytes());
                 IoResult::FileWritten
             }
+            IoOp::Http(request) => panic!("no HTTP in a file system: {request:?}"),
         }
     }
 

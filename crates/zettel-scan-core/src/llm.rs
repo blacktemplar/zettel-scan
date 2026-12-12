@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    http::{HttpRequest, Method},
+    http::{Body, HttpRequest, Method},
     rows::Row,
 };
 
@@ -199,7 +199,7 @@ fn chat(
             .map(|key| ("Authorization".to_owned(), format!("Bearer {key}")))
             .into_iter()
             .collect(),
-        body: Some(Value::Object(body)),
+        body: Body::Json(Value::Object(body)),
     }
 }
 

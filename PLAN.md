@@ -250,11 +250,13 @@ pub struct LlmConfig {
     pub base_url: String,             // e.g. "http://localhost:8080/v1", "http://ollama:11434/v1"
     pub model: String,                // sent as `model`; ignored by single-model servers
     pub output: OutputMode,           // how the answer's JSON shape is enforced
-    pub temperature: Option<Decimal>, // None: the server's default; 0 recommended
+    pub temperature: Option<Decimal>, // None: the model's default (Qwen repeats itself at 0)
+    pub reasoning_effort: Option<String>, // "none": no thinking (minutes per receipt on a CPU)
+    pub image_megapixels: f32,        // the photo sent with the text, scaled down; 0: none; default 1
     pub max_input_chars: Option<u32>, // OCR rows beyond this are cut (small context windows)
     pub timeout_secs: u32,            // for the reply to start, then for each streamed piece
     pub prompt: Option<String>,       // overrides the built-in instruction (per model tuning)
-    pub hosted: bool,                 // the user confirmed that receipt text leaves the server
+    pub hosted: bool,                 // the user confirmed that receipt text (and photo) leaves the server
 }
 pub enum OutputMode {
     JsonSchema, // `response_format: {type: "json_schema", json_schema: ..}` (llama.cpp, vLLM, Ollama, OpenAI)
@@ -268,12 +270,16 @@ pub enum OutputMode {
   and the raw reply kept for debugging. The default mode is `JsonSchema`; a "test connection"
   button in the settings (and `zettel-scan-cli llm-check`) sends a tiny request in each mode and
   proposes the strongest that works.
-- **What is sent:** the OCR text (rebuilt rows), the country hints (currency, date order) and the
-  user's category names. Never the photo, the QR code's signature, account names or tokens.
+- **What is sent:** the OCR text (rebuilt rows), the receipt's photo (cut to the paper, upright,
+  at most `image_megapixels`, by default 1) and the user's category names. Never the QR code's
+  signature, account names or tokens. The photo makes the model's answer better (on the private
+  receipts every merchant, date, time and total right, `docs/decisions.md`); the checks still
+  compare with the OCR text.
 - **Hosted endpoints:** a `base_url` whose host is not a private address (loopback, RFC 1918,
   `.local`, a Tailscale/WireGuard range) needs `hosted: true`, set by the user after a warning
   that receipt text (shops, purchases, card digits) is sent to that provider. Without it, the
-  server refuses to call the endpoint.
+  server refuses to call the endpoint. A hosted endpoint gets no photo unless the user turns it
+  on separately (a photo can show more than the receipt: hands, the table, other papers).
 - **API key** (`Authorization: Bearer ..`) optional, in the server's secret storage.
 - **Other APIs** (not OpenAI-compatible) would be a second request builder beside this one; the
   checks after it do not change. Not planned for v1: every common local server speaks this API.
@@ -417,8 +423,11 @@ and tokens; `llm-check` probes an endpoint's output modes (`docs/llm.md`). Measu
 (`docs/decisions.md`, 2026-12-11 and 2026-12-12):
 - qwen3.5 4b and 9b beat the rules on merchant, date, time and total; **9b is the default**
   (fewer errors; ~1 min per receipt on a laptop CPU is fine asynchronously).
-- **Thinking off** (`reasoning_effort: none`; with it minutes per receipt, effect not measured
-  yet), **items off** (a few words' summary instead; items cost ~4× the time).
+- **Thinking off** (`reasoning_effort: none`; with it 26–65 minutes per receipt on a laptop CPU,
+  fixing about what the photo fixes), **items off** (a few words' summary instead; items cost ~4×
+  the time).
+- **The photo with the text** (by default, 1 megapixel): every merchant, date, time and total of
+  the 17 photos right, the three wrong payments to review, at ~2 instead of ~1 minute per receipt.
 - **One universal request, no language selection, no country step:** an English instruction
   without words of any language; the country's hints (date order, payment words) did not help.
 

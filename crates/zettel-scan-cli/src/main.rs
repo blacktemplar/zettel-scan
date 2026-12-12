@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use image::{DynamicImage, ImageDecoder, ImageReader};
+use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use zettel_scan_core::{
     config::Config,
@@ -124,8 +124,13 @@ enum Reader {
 
 impl Reader {
     fn recognize(&self, image: &DynamicImage) -> anyhow::Result<OcrResult> {
+        Ok(self.recognize_receipt(image)?.0)
+    }
+
+    /// The OCR result of `image` and the receipt as read (cut from the photo, upright).
+    fn recognize_receipt(&self, image: &DynamicImage) -> anyhow::Result<(OcrResult, RgbImage)> {
         Ok(match self {
-            Reader::Paddle(paddle) => paddle.recognize(image)?,
+            Reader::Paddle(paddle) => paddle.recognize_receipt(image)?,
         })
     }
 }
@@ -229,17 +234,22 @@ fn main() -> anyhow::Result<()> {
             let reader = models.load()?;
             let image = open_image(&image)?;
             let start = Instant::now();
-            let ocr = reader.recognize(&image)?;
+            let (ocr, receipt) = reader.recognize_receipt(&image)?;
             let ocr_time = start.elapsed();
             let input = ReceiptInput {
                 ocr,
                 qr_payloads: zettel_scan_qr::decode_image(&image),
                 captured_at: None,
             };
+            let megapixels = llm.config.image_megapixels;
+            let image_url = (megapixels > 0.0)
+                .then(|| llm::image_url(&receipt, megapixels))
+                .transpose()?;
             report(
                 &input,
                 Some(ocr_time),
                 &llm,
+                image_url.as_deref(),
                 &parsing,
                 args.record.as_deref(),
             )
@@ -256,7 +266,14 @@ fn main() -> anyhow::Result<()> {
                 qr_payloads,
                 captured_at: None,
             };
-            report(&input, None, &llm, &parsing, args.record.as_deref())
+            // The photo is not at hand: the text only.
+            if args
+                .image_megapixels
+                .is_some_and(|megapixels| megapixels > 0.0)
+            {
+                bail!("--llm-image needs the photo: use scan");
+            }
+            report(&input, None, &llm, None, &parsing, args.record.as_deref())
         }
         Command::LlmCheck { parsing, llm } => llm::check(parsing.llm(&llm)?),
         Command::Eval { dir } => eval::run(&dir),
@@ -269,6 +286,7 @@ fn report(
     input: &ReceiptInput,
     ocr_time: Option<Duration>,
     llm: &llm::Llm,
+    image_url: Option<&str>,
     parsing: &Parsing,
     record: Option<&Path>,
 ) -> anyhow::Result<()> {
@@ -282,7 +300,7 @@ fn report(
         println!("{payload}");
     }
     let text = receipt_text(&rows::rebuild(&input.ocr));
-    let asked = llm.read(&text)?;
+    let asked = llm.read(&text, image_url)?;
     println!("== LLM ({}, {})", llm.config.model, asked.cost());
     print_json(&asked.answer)?;
     if let Some(path) = record {

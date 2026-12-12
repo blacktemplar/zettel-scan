@@ -12,6 +12,7 @@ fn config() -> LlmConfig {
         max_input_chars: None,
         prompt: None,
         items: false,
+        image_megapixels: DEFAULT_IMAGE_MEGAPIXELS,
     }
 }
 
@@ -44,6 +45,25 @@ fn sends_the_receipt_text_as_the_user_message() {
     let request = request(&config(), None, "BILLA\nSUMME 1,00", &[]);
 
     assert_eq!(message(&request, 1), "BILLA\nSUMME 1,00");
+}
+
+#[test]
+fn sends_the_photo_before_the_receipt_text() {
+    let request = request_with_image(
+        &config(),
+        None,
+        "BILLA",
+        Some("data:image/jpeg;base64,AAAA"),
+        &[],
+    );
+
+    assert_eq!(
+        body(&request)["messages"][1]["content"],
+        json!([
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAAA"}},
+            {"type": "text", "text": "BILLA"},
+        ])
+    );
 }
 
 #[test]

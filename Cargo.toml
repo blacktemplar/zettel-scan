@@ -10,6 +10,7 @@ repository = "https://github.com/blacktemplar/zettel-scan"
 
 [workspace.dependencies]
 anyhow = "1.0.105"
+base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }
 # Only the formats phone cameras and screenshots give.
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }

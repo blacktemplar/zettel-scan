@@ -630,3 +630,41 @@ user's card is in `card_last4_map`, which decides the payment.
 
 - **Open:** a cap on the answer's tokens (`max_tokens`), so that a repeating model fails in
   seconds instead of filling the context; it must leave room for thinking where that is on.
+
+## 2026-12-12: The photo with the text (VERIFY)
+
+qwen3.5:9b (thinking off, the model's temperature) on the 17 private receipts, with the receipt
+cut from the photo, upright, scaled to 1 megapixel (`scan --llm-image 1`), besides the OCR text;
+`eval`, right/caught/booked:
+
+| input | merchant | date | time | total | payment | time per receipt |
+|---|---|---|---|---|---|---|
+| text | 15/1/1 | 17/0/0 | 17/0/0 | 15/2/0 | 15/2/0 | ~65 s |
+| text and photo | 17/0/0 | 17/0/0 | 17/0/0 | 17/0/0 | 14/3/0 | ~130 s |
+
+- **The photo fixes what OCR got wrong:** the merchant `SPARO` (the one booked error), both wrong
+  totals (ÖBB 4.36, SPAR 73.51), Hofer's `Bar` read as cash, the Debit Mastercard as debit card.
+- **Its payment errors are all caught:** a Hofer receipt's `Bar` as `other`, a SPAR payment left
+  empty (both unknown, to review), a cash payment on the ÖBB ticket that prints none (the
+  receipt goes to review for its unchecked total anyway).
+- **It costs ~1000 tokens and ~1 minute more** per receipt on the laptop's CPU (the image encoder
+  and the longer prompt); a repeated photo is cached like text (37 s).
+- So: the photo goes with the text where the endpoint is local; the checks keep comparing with
+  the OCR text. For a hosted endpoint the photo stays off (it shows more than the text).
+
+## 2026-12-12: Thinking does not pay on a CPU (VERIFY)
+
+qwen3.5:9b with thinking (`reasoning_effort: medium`, Ollama's context raised to 16384), text
+only, on the four receipts it got wrong without thinking:
+
+| receipt | without thinking | with thinking | time, tokens with thinking | with the photo, no thinking |
+|---|---|---|---|---|
+| Hofer 2025-10-27 | payment empty | all right | 26 min, 5500 | all right, 2.4 min |
+| ÖBB 2025-11-29 | total 4.36 | total right, payment cash (not printed) | 64 min, 12480 | the same, 1.9 min |
+| SPAR 2026-06-06 | total 73.51 | total empty | 65 min, 12275 | total right, payment empty, 2.4 min |
+| SPAR 2026-06-29 | debit read as credit (once) | all right | 38 min, 7749 | all right |
+
+- Thinking fixes about as much as the photo does, at 10–30 times the time, and needs a context
+  far beyond Ollama's default. Its errors would be caught too (an empty total goes to review).
+- So thinking stays off; the photo is the cheaper way to more right answers. It may be worth
+  another look on a GPU, where thousands of tokens take seconds.

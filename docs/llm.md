@@ -2,7 +2,8 @@
 
 A model reads the receipt's OCR text and answers in JSON; see `PLAN.md` §4.5 and Phase 6. Any
 server speaking the OpenAI chat completions API works: llama.cpp's server, Ollama, vLLM, LM
-Studio, LocalAI, or a hosted API (which receives the receipt's text, never the photo).
+Studio, LocalAI, or a hosted API (which receives the receipt's text and, unless turned off, its
+photo: see `PLAN.md` §4.5).
 
 ## Trying it with the CLI
 
@@ -42,6 +43,12 @@ dev container, Ollama on the host is `http://host.docker.internal:11434/v1`
   while a model thinks (proxies cut off a silent one); on a terminal the CLI shows the tokens of
   thinking and of the answer so far. `--llm-timeout` (default 600 s) is how long it waits for
   the reply to start, and then for each piece of it.
+- **The photo:** `scan` sends the receipt's photo with its text, cut to the paper, upright and
+  scaled down to at most 1 megapixel, as a JPEG: with it, qwen3.5:9b read every merchant, date,
+  time and total of the private receipts right (`docs/decisions.md`), at about a minute more per
+  receipt on a CPU. `--llm-image <megapixels>` scales it otherwise, `--llm-image 0` sends none.
+  The model must read images (Ollama: `vision` in `ollama show`). `llm` (an OCR result, no
+  photo) and `llm-check` send text only. The checks always compare with the OCR text.
 - **`--llm-output`**: `json-schema` (default: the server constrains the answer to the schema),
   `json-object` (to JSON only) or `prompt` (no constraint; the JSON is taken from the reply).
   The schema is in the prompt in every mode.
@@ -59,6 +66,7 @@ reasoning_effort = "none"
 # max_input_chars = 4000      # for models with a small context
 # prompt = "..."              # replaces the built-in instruction
 # items = true                # the items instead of a summary (slow)
+# image_megapixels = 0        # no photo (default 1)
 ```
 
 The command line's `--llm-*` options override these.

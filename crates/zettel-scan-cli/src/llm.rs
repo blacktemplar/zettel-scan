@@ -8,7 +8,13 @@ use std::{
 };
 
 use anyhow::{Context, bail};
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use clap::{Args, ValueEnum};
+use image::{
+    RgbImage,
+    codecs::jpeg::JpegEncoder,
+    imageops::{self, FilterType},
+};
 use zettel_scan_core::{
     http::{HttpRequest, Method},
     llm::{self, AnswerError, LlmAnswer, LlmConfig, OutputMode, Reply, ReplyStream, Usage},
@@ -44,6 +50,11 @@ pub(crate) struct LlmArgs {
     /// `fixtures/private/llm/<name>.<model>.json` for `eval`.
     #[arg(long = "llm-record")]
     pub(crate) record: Option<std::path::PathBuf>,
+    /// The receipt's photo is sent too (`scan` only: cut to the paper, upright, JPEG), scaled
+    /// down to at most this many megapixels; 0: no photo. Default: the configuration's, else 1.
+    /// The model must read images.
+    #[arg(long = "llm-image", value_name = "MEGAPIXELS")]
+    pub(crate) image_megapixels: Option<f32>,
     /// How long to wait for the answer to start, and then for each piece of it, in seconds.
     #[arg(long = "llm-timeout", default_value_t = 600)]
     timeout: u64,
@@ -120,6 +131,7 @@ impl LlmArgs {
                 max_input_chars: None,
                 prompt: None,
                 items: false,
+                image_megapixels: llm::DEFAULT_IMAGE_MEGAPIXELS,
             },
             (None, None) => return Ok(None),
         };
@@ -134,6 +146,9 @@ impl LlmArgs {
         }
         if let Some(effort) = &self.reasoning_effort {
             config.reasoning_effort = Some(effort.clone());
+        }
+        if let Some(megapixels) = self.image_megapixels {
+            config.image_megapixels = megapixels;
         }
         if self.items {
             config.items = true;
@@ -154,12 +169,18 @@ impl LlmArgs {
 }
 
 impl Llm {
-    /// What the model reads on the receipt `text`.
-    pub(crate) fn read(&self, text: &str) -> anyhow::Result<Asked<LlmAnswer>> {
-        self.ask(&llm::request(
+    /// What the model reads on the receipt `text`, with its photo if `image_url` is given
+    /// ([`image_url`]).
+    pub(crate) fn read(
+        &self,
+        text: &str,
+        image_url: Option<&str>,
+    ) -> anyhow::Result<Asked<LlmAnswer>> {
+        self.ask(&llm::request_with_image(
             &self.config,
             self.api_key.as_deref(),
             text,
+            image_url,
             &[],
         ))
     }
@@ -234,6 +255,27 @@ impl Llm {
         }
         Ok(stream.finish()?)
     }
+}
+
+/// The JPEG quality of a photo sent to the model.
+const JPEG_QUALITY: u8 = 85;
+
+/// `image` scaled down to at most `megapixels` (never up) as a JPEG `data:` URL.
+pub(crate) fn image_url(image: &RgbImage, megapixels: f32) -> anyhow::Result<String> {
+    let (width, height) = image.dimensions();
+    let pixels = f64::from(width) * f64::from(height);
+    let scale = (f64::from(megapixels) * 1e6 / pixels).sqrt().min(1.0);
+    // Rounded down, at least a pixel: the result is in 1..=width (height).
+    let side = |length: u32| ((f64::from(length) * scale) as u32).max(1);
+    let scaled = imageops::resize(image, side(width), side(height), FilterType::Triangle);
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+        .encode_image(&scaled)
+        .context("encoding the photo as JPEG")?;
+    Ok(format!(
+        "data:image/jpeg;base64,{}",
+        BASE64_STANDARD.encode(jpeg)
+    ))
 }
 
 /// The receipt `llm-check` sends.

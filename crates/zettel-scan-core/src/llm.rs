@@ -63,6 +63,18 @@ pub struct LlmConfig {
     /// summarizes what was bought in a few words.
     #[serde(default)]
     pub items: bool,
+    /// The receipt's photo (cut to the paper, upright) is sent with its text, scaled down to at
+    /// most this many megapixels; 0: no photo. Default [`DEFAULT_IMAGE_MEGAPIXELS`]. The model
+    /// must read images.
+    #[serde(default = "default_image_megapixels")]
+    pub image_megapixels: f32,
+}
+
+/// The default of [`LlmConfig::image_megapixels`]: enough to read a receipt's print.
+pub const DEFAULT_IMAGE_MEGAPIXELS: f32 = 1.0;
+
+fn default_image_megapixels() -> f32 {
+    DEFAULT_IMAGE_MEGAPIXELS
 }
 
 /// How the shape of the answer is enforced. The answer's schema is in the prompt in every mode.
@@ -92,14 +104,33 @@ pub fn request(
     text: &str,
     categories: &[String],
 ) -> HttpRequest {
+    request_with_image(config, api_key, text, None, categories)
+}
+
+/// As [`request`], with the receipt's photo too, if `image_url` is given: a URL the server can
+/// read, such as a `data:image/jpeg;base64,..` URL. The model needs to read images (vision).
+pub fn request_with_image(
+    config: &LlmConfig,
+    api_key: Option<&str>,
+    text: &str,
+    image_url: Option<&str>,
+    categories: &[String],
+) -> HttpRequest {
     let schema = schema(categories, config.items);
     let mut system = system_prompt(config, &schema);
     if !categories.is_empty() {
         system.push_str(&format!("\nCategories: {}.", categories.join(", ")));
     }
+    let receipt = match image_url {
+        Some(url) => json!([
+            {"type": "image_url", "image_url": {"url": url}},
+            {"type": "text", "text": cut(config, text)},
+        ]),
+        None => json!(cut(config, text)),
+    };
     let messages = json!([
         {"role": "system", "content": system},
-        {"role": "user", "content": cut(config, text)},
+        {"role": "user", "content": receipt},
     ]);
     chat(config, api_key, messages, Some(schema))
 }

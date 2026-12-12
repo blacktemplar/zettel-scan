@@ -170,7 +170,8 @@ impl std::error::Error for NotBookable {}
 impl BookedReceipt {
     /// The booking of `parsed` with `edits` over it. The account is the edited one, else the
     /// card's (if paid by card and the card is in [`Config::card_last4_map`]), else the payment
-    /// method's ([`Config::accounts`]). Tagged with [`Config::tag`] unless it is empty.
+    /// method's ([`Config::accounts`]). An edited merchant replaces the one read at the start of
+    /// the description. Tagged with [`Config::tag`] unless it is empty.
     ///
     /// Review reasons are not checked: whether a receipt may be booked is the caller's decision.
     ///
@@ -200,6 +201,10 @@ impl BookedReceipt {
             Some(account) => account.clone(),
             None => account(parsed, edits, config)?,
         };
+        let description = match &edits.description {
+            Some(description) => description.clone(),
+            None => renamed(parsed, &merchant),
+        };
         Ok(BookedReceipt {
             date,
             amount,
@@ -210,10 +215,7 @@ impl BookedReceipt {
                 .category
                 .clone()
                 .or_else(|| parsed.category.value.clone()),
-            description: edits
-                .description
-                .clone()
-                .unwrap_or_else(|| parsed.description.clone()),
+            description,
             line_items: parsed.line_items.clone(),
             tags: (!config.tag.is_empty())
                 .then(|| config.tag.clone())
@@ -240,6 +242,19 @@ impl BookedReceipt {
         self.category = category.or(self.category);
         self.description = description.unwrap_or(self.description);
         self
+    }
+}
+
+/// The description of `parsed`, its merchant's name at its start replaced by `merchant`.
+fn renamed(parsed: &ParsedReceipt, merchant: &str) -> String {
+    let rest = parsed
+        .merchant
+        .value
+        .as_deref()
+        .and_then(|read| parsed.description.strip_prefix(read));
+    match rest {
+        Some(rest) => format!("{merchant}{rest}"),
+        None => parsed.description.clone(),
     }
 }
 

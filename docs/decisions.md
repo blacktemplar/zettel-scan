@@ -745,3 +745,12 @@ fetched through GitHub's API (docs.firefly-iii.org answers the proxy with 403).
 - Firefly is confined to its module by a hook (`scripts/check-firefly-confined.sh`).
 - The user's answers: start with review (no automatic booking); tag `receipt-auto`; the account
   ids and cards are in their configuration, not in the repository.
+
+## 2026-12-12: Booking what was reviewed (CLI)
+
+`scan --book --confirm` after a dry run read the receipt anew: the LLM may answer otherwise
+the second time (it read a Debit Mastercard once as debit, once as credit card), so what was
+booked was not what had been checked. Now `scan --book` saves the extracted receipt with its
+photo as pending, and `book <id>` books that, with the corrections and `--confirm`, as the
+server's review list will (Phase 8). An edited merchant also replaces the merchant read at the
+start of the description (Firefly shows it as the transaction's title).

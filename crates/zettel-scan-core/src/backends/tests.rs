@@ -57,6 +57,22 @@ fn books_the_edits_over_the_parsed_values() {
 }
 
 #[test]
+fn renames_the_merchant_at_the_start_of_the_description() {
+    let parsed = ParsedBuilder::complete()
+        .merchant("BIPA Parfumerien GmbH")
+        .description("BIPA Parfumerien GmbH: diapers")
+        .payment(PaymentMethod::Cash);
+    let edits = ReceiptEdits {
+        merchant: Some("BIPA".to_owned()),
+        ..ReceiptEdits::default()
+    };
+
+    let booked = book(parsed, &edits).unwrap();
+
+    assert_eq!(booked.description, "BIPA: diapers");
+}
+
+#[test]
 fn books_a_card_payment_to_the_cards_account() {
     let mut config = config();
     config.card_last4_map.insert(

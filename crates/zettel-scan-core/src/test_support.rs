@@ -350,6 +350,11 @@ impl ParsedBuilder {
         self
     }
 
+    pub(crate) fn description(mut self, description: &str) -> Self {
+        self.0.description = description.to_owned();
+        self
+    }
+
     pub(crate) fn build(self) -> ParsedReceipt {
         self.0
     }

@@ -2,13 +2,12 @@
 
 use jiff::civil::{Date, DateTime, date};
 use rust_decimal::Decimal;
-use zettel_scan_core::{
-    amount::DecimalSeparator,
+
+use super::{exact_amount, is_base64};
+use crate::{
     qr::{QrReceiptData, QrReceiptKind, ReceiptQrParser},
     receipt::VatAmount,
 };
-
-use super::{exact_amount, is_base64};
 
 /// Parses the machine-readable code that Austrian cash registers print on receipts (RKSV), 13
 /// fields each after a `_`: `R1-AT<n>`, register id, receipt number, `YYYY-MM-DDThh:mm:ss`, five
@@ -70,7 +69,7 @@ impl ReceiptQrParser for RksvParser {
             (Slot::Zero, zero),
             (Slot::Special, special),
         ] {
-            let gross = exact_amount(text, DecimalSeparator::Comma)?;
+            let gross = exact_amount(text, ',')?;
             total = total.checked_add(gross)?;
             if !gross.is_zero() {
                 vat.push(VatAmount {

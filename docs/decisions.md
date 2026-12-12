@@ -600,3 +600,19 @@ answer. Small requests with thinking answer right in both JSON modes.
 - Thinking on the four receipts 9b got wrong is still to be measured, with a larger context
   length; at ~5 tokens/s (4b) to ~1 token/s (9b) on the laptop's CPU, thinking costs 10 to 60
   minutes per receipt.
+## 2026-12-12: The rules removed (Phase 6c)
+
+- **Deleted:** the rule extraction (`pipeline`, `normalize`, `amount`, the locale packs with
+  their keywords and date formats, `zettel-scan-locales`), the golden test with its snapshots
+  (it parsed with the rules; `eval` scores `extract` on recorded answers, unit tests cover its
+  checks), `zettel-scan-ocrs`, and the CLI's `parse` and `--llm-country`. `eval` with the
+  recorded answers gives the same table as before.
+- **The QR parsers moved into the core** (`qr::{RksvParser, DsfinvkParser, PARSERS}`): they are
+  pure code with the core's dependencies, and with the packs gone `zettel-scan-locales` held
+  nothing else. `extract` still takes the parsers, so that tests pass a fake one.
+- **`Config::currency`** (`Currency`, three uppercase letters, default `EUR`) replaces
+  `locale_packs`: it is the currency of a receipt whose answer names none.
+- **The merchant check of `eval`** compares uppercase words with umlauts folded (`Sutterlüty`
+  in `SUTTERLUTY Dornbirn`), instead of the packs' keyword normalization.
+- **`scan` and `llm` need an LLM**: without the rules, nothing else extracts. The synthetic
+  fixtures, made for the rules, have no recorded answers and stay as examples of OCR results.

@@ -1,10 +1,6 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::{
-    locale::{Locale, LocaleSet, PaymentWords},
-    test_support::PackBuilder,
-};
 
 fn config() -> LlmConfig {
     LlmConfig {
@@ -36,7 +32,7 @@ fn posts_to_the_chat_completions_of_the_base_url() {
         ..config()
     };
 
-    let request = request(&config, None, "SUMME 1,00", &Hints::default());
+    let request = request(&config, None, "SUMME 1,00", &[]);
 
     assert_eq!(request.method, Method::Post);
     assert_eq!(request.url, "http://llm:8080/v1/chat/completions");
@@ -45,7 +41,7 @@ fn posts_to_the_chat_completions_of_the_base_url() {
 
 #[test]
 fn sends_the_receipt_text_as_the_user_message() {
-    let request = request(&config(), None, "BILLA\nSUMME 1,00", &Hints::default());
+    let request = request(&config(), None, "BILLA\nSUMME 1,00", &[]);
 
     assert_eq!(message(&request, 1), "BILLA\nSUMME 1,00");
 }
@@ -57,14 +53,14 @@ fn cuts_the_text_to_the_maximum_characters() {
         ..config()
     };
 
-    let request = request(&config, None, "MÜLLER", &Hints::default());
+    let request = request(&config, None, "MÜLLER", &[]);
 
     assert_eq!(message(&request, 1), "MÜL");
 }
 
 #[test]
 fn sends_the_schema_as_response_format_in_json_schema_mode() {
-    let request = request(&config(), None, "", &Hints::default());
+    let request = request(&config(), None, "", &[]);
 
     let format = &body(&request)["response_format"];
     assert_eq!(format["type"], "json_schema");
@@ -78,7 +74,7 @@ fn asks_for_a_json_object_in_json_object_mode() {
         ..config()
     };
 
-    let request = request(&config, None, "", &Hints::default());
+    let request = request(&config, None, "", &[]);
 
     assert_eq!(
         body(&request)["response_format"],
@@ -93,7 +89,7 @@ fn sends_no_response_format_in_prompt_mode() {
         ..config()
     };
 
-    let request = request(&config, None, "", &Hints::default());
+    let request = request(&config, None, "", &[]);
 
     assert!(!body(&request).contains_key("response_format"));
 }
@@ -107,7 +103,7 @@ fn puts_the_schema_into_the_prompt_in_every_mode() {
     ] {
         let config = LlmConfig { output, ..config() };
 
-        let request = request(&config, None, "", &Hints::default());
+        let request = request(&config, None, "", &[]);
 
         assert!(
             message(&request, 0).contains(&schema(&[], false).to_string()),
@@ -123,46 +119,42 @@ fn replaces_the_default_prompt_with_the_configured_one() {
         ..config()
     };
 
-    let request = request(&config, None, "", &Hints::default());
+    let request = request(&config, None, "", &[]);
 
     assert!(message(&request, 0).starts_with("Read the receipt.\n"));
     assert!(!message(&request, 0).contains(DEFAULT_PROMPT));
 }
 
 #[test]
-fn tells_the_hints_in_the_prompt() {
-    let hints = Hints {
-        countries: vec!["AT".to_owned(), "DE".to_owned()],
-        currencies: vec!["EUR".to_owned()],
-        date_formats: vec!["DD.MM.YYYY".to_owned()],
-        payment_words: PaymentWords {
-            cash: vec!["BAR".to_owned()],
-            ..PaymentWords::default()
-        },
-        categories: vec!["Groceries".to_owned()],
-    };
-
-    let request = request(&config(), None, "", &hints);
+fn tells_the_categories_in_the_prompt() {
+    let request = request(
+        &config(),
+        None,
+        "",
+        &["Groceries".to_owned(), "Fuel".to_owned()],
+    );
 
     let prompt = message(&request, 0);
-    assert!(prompt.contains("most likely from AT, DE."), "{prompt}");
-    assert!(prompt.contains("Currency: EUR."), "{prompt}");
-    assert!(prompt.contains("printed as DD.MM.YYYY."), "{prompt}");
-    assert!(prompt.contains("Words for cash: BAR."), "{prompt}");
-    assert!(!prompt.contains("Words for debit"), "{prompt}");
-    assert!(prompt.contains("Categories: Groceries."), "{prompt}");
+    assert!(prompt.contains("Categories: Groceries, Fuel."), "{prompt}");
+}
+
+#[test]
+fn names_no_categories_without() {
+    let request = request(&config(), None, "", &[]);
+
+    assert!(!message(&request, 0).contains("Categories"));
 }
 
 #[test]
 fn sends_temperature_and_reasoning_effort_only_if_configured() {
-    let unset = request(&config(), None, "", &Hints::default());
+    let unset = request(&config(), None, "", &[]);
     let config = LlmConfig {
         temperature: Some(0.0),
         reasoning_effort: Some("none".to_owned()),
         ..config()
     };
 
-    let set = request(&config, None, "", &Hints::default());
+    let set = request(&config, None, "", &[]);
 
     assert!(!body(&unset).contains_key("temperature"));
     assert!(!body(&unset).contains_key("reasoning_effort"));
@@ -172,8 +164,8 @@ fn sends_temperature_and_reasoning_effort_only_if_configured() {
 
 #[test]
 fn sends_the_api_key_as_bearer_token() {
-    let with_key = request(&config(), Some("secret"), "", &Hints::default());
-    let without = request(&config(), None, "", &Hints::default());
+    let with_key = request(&config(), Some("secret"), "", &[]);
+    let without = request(&config(), None, "", &[]);
 
     assert_eq!(
         with_key.headers,
@@ -184,7 +176,7 @@ fn sends_the_api_key_as_bearer_token() {
 
 #[test]
 fn asks_for_a_summary_instead_of_items_by_default() {
-    let request = request(&config(), None, "", &Hints::default());
+    let request = request(&config(), None, "", &[]);
 
     let properties = &body(&request)["response_format"]["json_schema"]["schema"]["properties"];
     assert!(properties.get("summary").is_some());
@@ -199,7 +191,7 @@ fn asks_for_items_if_configured() {
         ..config()
     };
 
-    let request = request(&config, None, "", &Hints::default());
+    let request = request(&config, None, "", &[]);
 
     let properties = &body(&request)["response_format"]["json_schema"]["schema"]["properties"];
     assert!(properties.get("items").is_some());
@@ -238,40 +230,6 @@ fn schema_requires_every_property() {
         properties.sort_unstable();
         assert_eq!(required, properties);
     }
-}
-
-#[test]
-fn hints_of_the_locales_without_repeats() {
-    let pack = |code: &str, formats: Value, cash: Value| {
-        let pack = PackBuilder::new()
-            .set("code", code)
-            .set("date_formats", formats)
-            .set("payment.cash", cash)
-            .build()
-            .unwrap();
-        Locale::new(pack, None)
-    };
-    let locales = LocaleSet::new(vec![
-        pack("at", json!(["%d.%m.%Y %H:%M"]), json!(["BAR", "RÜCKGELD"])),
-        pack("de", json!(["%d.%m.%Y %H:%M", "%d.%m.%y"]), json!(["BAR"])),
-    ])
-    .unwrap();
-
-    let hints = Hints::new(&locales, vec!["Groceries".to_owned()]);
-
-    assert_eq!(
-        hints,
-        Hints {
-            countries: vec!["AT".to_owned(), "DE".to_owned()],
-            currencies: vec!["EUR".to_owned()],
-            date_formats: vec!["DD.MM.YYYY hh:mm".to_owned(), "DD.MM.YY".to_owned()],
-            payment_words: PaymentWords {
-                cash: vec!["BAR".to_owned(), "RÜCKGELD".to_owned()],
-                ..PaymentWords::default()
-            },
-            categories: vec!["Groceries".to_owned()],
-        }
-    );
 }
 
 #[test]
@@ -333,78 +291,6 @@ fn reports_a_reply_without_an_answer_with_the_reply() {
     );
 }
 
-#[test]
-fn readable_format_of_a_strtime_format() {
-    assert_eq!(readable_format("%d.%m.%Y %H:%M:%S"), "DD.MM.YYYY hh:mm:ss");
-}
-
-fn messages(request: &HttpRequest) -> &Vec<Value> {
-    body(request)["messages"].as_array().unwrap()
-}
-
-#[test]
-fn country_request_asks_for_the_country_after_the_receipt_without_format() {
-    let request = country_request(&config(), None, "BILLA", &[]);
-
-    let messages = messages(&request);
-    assert_eq!(messages[1]["content"], "BILLA");
-    assert_eq!(messages.last().unwrap()["content"], COUNTRY_QUESTION);
-    assert!(!body(&request).contains_key("response_format"));
-}
-
-#[test]
-fn second_turn_starts_with_the_first_and_its_reply() {
-    let first = country_request(&config(), None, "BILLA", &[]);
-
-    let second = request_after_country(&config(), None, "BILLA", "AT", &Hints::default());
-
-    let (first, second) = (messages(&first), messages(&second));
-    assert_eq!(second[..first.len()], first[..]);
-    assert_eq!(second[first.len()]["role"], "assistant");
-    assert_eq!(second[first.len()]["content"], "AT");
-}
-
-#[test]
-fn second_turn_gives_the_hints_and_asks_for_the_answer_in_its_format() {
-    let hints = Hints {
-        payment_words: PaymentWords {
-            cash: vec!["BAR".to_owned()],
-            ..PaymentWords::default()
-        },
-        ..Hints::default()
-    };
-
-    let request = request_after_country(&config(), None, "", "AT", &hints);
-
-    let last = messages(&request).last().unwrap()["content"]
-        .as_str()
-        .unwrap();
-    assert!(last.starts_with("Words for cash: BAR.\n"), "{last}");
-    assert!(last.ends_with(FIELDS_QUESTION), "{last}");
-    assert_eq!(body(&request)["response_format"]["type"], "json_schema");
-}
-
-#[test]
-fn country_is_the_first_uppercase_two_letter_word() {
-    assert_eq!(country("AT").as_deref(), Some("at"));
-    assert_eq!(country("It is ES.").as_deref(), Some("es"));
-    assert_eq!(
-        country("<think>Maybe DE or AT</think>\nAT").as_deref(),
-        Some("at")
-    );
-}
-
-#[test]
-fn country_is_none_if_unknown_or_missing() {
-    assert_eq!(country("XX"), None);
-    assert_eq!(country("I cannot tell."), None);
-}
-
-#[test]
-fn country_reply_is_the_reply_after_thinking() {
-    assert_eq!(country_reply("<think>hm</think> AT\n"), "AT");
-}
-
 /// The events of a streamed chat completion whose message comes in the `pieces`, ending with
 /// `finish_reason`.
 fn events(pieces: &[&str], finish_reason: &str) -> Vec<String> {
@@ -430,7 +316,7 @@ fn read(lines: &[String]) -> Result<Reply, AnswerError> {
 
 #[test]
 fn requests_a_stream_with_the_token_counts() {
-    let request = request(&config(), None, "BILLA", &Hints::default());
+    let request = request(&config(), None, "BILLA", &[]);
 
     assert_eq!(body(&request)["stream"], true);
     assert_eq!(body(&request)["stream_options"]["include_usage"], true);

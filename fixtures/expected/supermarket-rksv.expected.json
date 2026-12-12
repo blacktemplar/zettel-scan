@@ -1,9 +1,6 @@
 {
   "input": {
     "config": {
-      "locale_packs": [
-        "at"
-      ],
       "card_last4_map": {
         "1234": {
           "kind": "debit",

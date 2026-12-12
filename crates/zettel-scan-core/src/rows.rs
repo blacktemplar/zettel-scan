@@ -1,9 +1,6 @@
 //! Rebuilds the rows of a receipt from OCR fragments.
 
-use crate::{
-    amount::{TrailingAmount, trailing_amount},
-    ocr::{BBox, OcrFragment, OcrResult},
-};
+use crate::ocr::{BBox, OcrFragment, OcrResult};
 
 /// A fragment belongs to a row if its center is at most this many median fragment heights from
 /// the mean center of the row's fragments.
@@ -44,11 +41,6 @@ impl Row {
     /// The lowest confidence of the fragments that have one; `None` if none has.
     pub fn min_confidence(&self) -> Option<f32> {
         self.min_confidence
-    }
-
-    /// The amount at the end of the row's text, see [`trailing_amount`].
-    pub fn trailing_amount(&self) -> Option<TrailingAmount<'_>> {
-        trailing_amount(&self.text)
     }
 
     /// Builds a row of `fragments`; `None` if there are none.

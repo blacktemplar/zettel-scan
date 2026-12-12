@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     config::{AccountRef, CardAccount, CardKind, MerchantPattern},
     llm::ItemAnswer,
+    receipt::VatAmount,
     test_support::{FakeQrParser, QrBuilder, ReceiptBuilder, amount as dec},
 };
 
@@ -57,16 +58,15 @@ impl Extract {
 
     fn run(&self, receipt: ReceiptBuilder) -> ParsedReceipt {
         let parser = self.qr.clone().map(FakeQrParser);
-        let parsers: Vec<&dyn ReceiptQrParser> = parser
+        let parsers: Vec<&(dyn ReceiptQrParser + Sync)> = parser
             .iter()
-            .map(|parser| parser as &dyn ReceiptQrParser)
+            .map(|parser| parser as &(dyn ReceiptQrParser + Sync))
             .collect();
         extract(
             &receipt.build(),
             &self.answer,
             &self.config,
             &parsers,
-            "EUR",
             TODAY,
         )
     }
@@ -238,6 +238,40 @@ fn takes_the_date_of_the_qr_code() {
 }
 
 #[test]
+fn takes_the_photos_date_to_review_without_another() {
+    let captured_at = date(2026, 12, 9).at(7, 48, 0, 0);
+
+    let receipt = Extract::new().run(ReceiptBuilder::new().captured_at(captured_at));
+
+    assert_eq!(receipt.date.value, Some(captured_at));
+    assert_eq!(receipt.date.source, FieldSource::Photo);
+    assert!(has(&receipt, &ReviewReason::DateFromPhoto));
+}
+
+#[test]
+fn flags_a_training_receipt_of_the_qr_code() {
+    let receipt = Extract::new()
+        .qr(QrBuilder::new().kind(QrReceiptKind::Training))
+        .run(ReceiptBuilder::new().qr("qr"));
+
+    assert!(has(&receipt, &ReviewReason::TrainingReceipt));
+}
+
+#[test]
+fn takes_the_vat_of_the_qr_code() {
+    let vat = VatAmount {
+        rate: Some(dec("20")),
+        gross: dec("10.00"),
+    };
+
+    let receipt = Extract::new()
+        .qr(QrBuilder::new().vat(vat))
+        .run(ReceiptBuilder::new().qr("qr"));
+
+    assert_eq!(receipt.vat_breakdown, [vat]);
+}
+
+#[test]
 fn the_users_card_decides_the_payment() {
     let receipt = Extract::new()
         .card("8575", CardKind::Debit)
@@ -327,6 +361,23 @@ fn names_the_merchant_by_a_rule_with_its_category() {
     assert_eq!(receipt.category.value.as_deref(), Some("Groceries"));
     assert!(!has(&receipt, &ReviewReason::MerchantGuess));
     assert!(!has(&receipt, &ReviewReason::CategorySuggested));
+}
+
+#[test]
+fn names_the_merchant_by_the_register_id_of_the_qr_code() {
+    let mut extract = Extract::new()
+        .qr(QrBuilder::new().register_id("KASSE-1"))
+        .answer(|a| a.merchant = text("Baeckerei"));
+    extract.config.merchant_map.push(MerchantRule {
+        key: MerchantKey::RegisterId("KASSE-1".to_owned()),
+        merchant: "Bäckerei Kornfeld".to_owned(),
+        category: None,
+    });
+
+    let receipt = extract.run(ReceiptBuilder::new().qr("qr"));
+
+    assert_eq!(receipt.merchant.value.as_deref(), Some("Bäckerei Kornfeld"));
+    assert_eq!(receipt.merchant.source, FieldSource::MerchantMap);
 }
 
 #[test]

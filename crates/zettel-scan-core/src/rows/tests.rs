@@ -1,7 +1,3 @@
-use std::str::FromStr;
-
-use rust_decimal::Decimal;
-
 use super::*;
 use crate::test_support::{OcrBuilder, fragment};
 
@@ -242,19 +238,4 @@ fn bbox_contains_all_fragments() {
             h: 0.25
         }
     );
-}
-
-#[test]
-fn finds_the_amount_at_the_row_end() {
-    let ocr = OcrBuilder::new()
-        .fragment(fragment("Milch").at(0.05, 0.1))
-        .fragment(fragment("1,49").at(0.8, 0.1))
-        .fragment(fragment("A").at(0.9, 0.1))
-        .build();
-
-    let rows = rebuild(&ocr);
-    let found = rows[0].trailing_amount().unwrap();
-
-    assert_eq!(found.amount, Decimal::from_str("1.49").unwrap());
-    assert_eq!(found.label, "Milch");
 }

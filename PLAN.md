@@ -83,7 +83,6 @@ doubtful waits on a review list instead. The user sees a summary and can edit an
 | Serialization | `serde`, `serde_json`, `toml` |
 | Regex | `regex` |
 | QR decoding | `rqrr` + `image` on the server; later the phone's document scanner image |
-| Snapshot tests | `insta` |
 | OCR | PaddleOCR's PP-OCRv5 models run by `rten` (`zettel-scan-paddle`), on the server and in the CLI |
 | Capture on phones (later) | the platforms' document scanners (ML Kit Document Scanner, VisionKit): auto capture, cropped and straightened |
 
@@ -102,12 +101,11 @@ zettel-scan/
 ├── docs/
 │   ├── decisions.md            # ADR-style log of choices + VERIFY outcomes
 │   ├── ocr-json.md             # the OcrResult contract (versioned)
-│   ├── locale-packs.md         # how to contribute a country pack
+│   ├── llm.md                  # reading receipts with an LLM
 │   └── backends.md             # how to write a booking backend
 ├── crates/
-│   ├── zettel-scan-core/           # pure logic, no I/O, no platform deps
+│   ├── zettel-scan-core/           # pure logic, no I/O, no platform deps; country QR parsers
 │   │   └── src/backends/       # LedgerBackend trait, jsonl/, firefly/
-│   ├── zettel-scan-locales/        # country QR parsers (the locale packs go in Phase 6c)
 │   ├── zettel-scan-qr/             # rqrr-based QR decoding from image bytes (portable)
 │   ├── zettel-scan-paddle/         # PaddleOCR (rten): an image into an OcrResult
 │   ├── zettel-scan-server/         # axum: uploads, job queue, booking, review list API, notifications
@@ -129,7 +127,7 @@ zettel-scan/
 ```rust
 pub struct OcrResult {
     pub schema_version: u32,        // start at 1
-    pub engine: String,             // "paddle", "ocrs", "synthetic", ...
+    pub engine: String,             // "paddle", "synthetic", ...
     pub image_width: u32,
     pub image_height: u32,
     pub fragments: Vec<OcrFragment>,
@@ -284,8 +282,8 @@ pub enum OutputMode {
 
 ## 5. Phases
 
-Phases 0–5 are done. Phase 4's rule-based extraction is replaced by the LLM in Phase 6; its text
-stays below as the record of what was built.
+Phases 0–6 are done. Phases 2 and 4 (locale packs, rule-based extraction) and `zettel-scan-ocrs`
+were replaced by the LLM in Phase 6; their text stays below as the record of what was built.
 
 ### Phase 0 — Workspace skeleton
 - Create the workspace and the crates above (empty libs). The dev container, `rustfmt.toml`, the
@@ -444,10 +442,11 @@ combines the QR codes, the LLM's answer and the user's rules (`FieldSource::Llm`
   proxies cut off; streamed, the connection carries data all along, and the UI can show how far
   the model got. A reply the server cut off at its token limit is an error of its own.
 
-**6c — Remove the rules:** once `extract` with 9b is at least as good as the rules (no wrong
-and booked fields): delete the rule extraction (total selection, items, payment keywords,
-merchant guess, keyword normalization, the locale packs but their QR parsers, which are all
-tried: a payload's format tells its country), `Config::locale_packs`, and `zettel-scan-ocrs`.
+**6c — Remove the rules (done):** `extract` with 9b books no wrong date, total or payment, so
+the rule extraction is deleted (total selection, items, payment keywords, merchant guess, keyword
+normalization), with the locale packs, `Config::locale_packs` (replaced by `Config::currency`,
+for receipts that name none), the country hints and `zettel-scan-ocrs`. The country QR parsers
+moved into the core (`qr::PARSERS`); all are tried, since a payload's format tells its country.
 
 **Done when:** `scan <photo>` prints the LLM's extraction with its checks; `eval` scores it with
 no wrong and booked field on the private fixtures (results in `docs/decisions.md`); the rule

@@ -13,11 +13,9 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use zettel_scan_core::{
     config::Config,
     extract,
-    llm::{Hints, LlmAnswer, receipt_text},
-    locale::LocaleSet,
+    llm::{LlmAnswer, receipt_text},
     ocr::OcrResult,
-    pipeline,
-    qr::ReceiptQrParser,
+    qr,
     receipt::{ParsedReceipt, ReceiptInput},
     rows,
 };
@@ -36,7 +34,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Prints the rows rebuilt from an OcrResult JSON file: the lowest confidence of each row
-    /// ("-" if the engine gives none), its text and the amount at its end, if any.
+    /// ("-" if the engine gives none) and its text.
     Rows {
         /// The OcrResult JSON file.
         path: PathBuf,
@@ -53,19 +51,8 @@ enum Command {
         /// The photo (JPEG or PNG).
         image: PathBuf,
     },
-    /// Parses a receipt from an OcrResult JSON file and prints the ParsedReceipt JSON.
-    Parse {
-        /// The OcrResult JSON file.
-        path: PathBuf,
-        /// A QR code payload of the receipt; may be repeated.
-        #[arg(long = "qr")]
-        qr_payloads: Vec<String>,
-        #[command(flatten)]
-        parsing: Parsing,
-    },
-    /// Reads a photo of a receipt (OCR, QR codes), parses it and prints the ParsedReceipt JSON.
-    /// With an LLM: prints each step (OCR rows, QR codes, the LLM's answer, the rules' result)
-    /// and how long it took.
+    /// Reads a photo of a receipt: prints each step (OCR rows, QR codes, the LLM's answer, the
+    /// receipt extracted from it) and how long it took.
     Scan {
         /// The photo (JPEG or PNG).
         image: PathBuf,
@@ -77,7 +64,7 @@ enum Command {
         llm: llm::LlmArgs,
     },
     /// Asks an LLM to read a receipt from an OcrResult JSON file, and prints its rows, the LLM's
-    /// answer and the rules' result.
+    /// answer and the receipt extracted from it.
     Llm {
         /// The OcrResult JSON file.
         path: PathBuf,
@@ -96,8 +83,8 @@ enum Command {
         #[command(flatten)]
         llm: llm::LlmArgs,
     },
-    /// Parses every fixture (fixtures/README.md) with each engine's OCR result, with and without
-    /// its QR codes, and prints which fields each got wrong and a summary per engine.
+    /// Extracts every fixture (fixtures/README.md) from each recorded LLM answer, with and without
+    /// its QR codes, and prints which fields each got wrong and a summary per model.
     Eval {
         /// The fixtures directory; its `private` subdirectory is read too.
         #[arg(default_value = "fixtures")]
@@ -176,7 +163,7 @@ fn default_models_dir() -> anyhow::Result<PathBuf> {
 
 #[derive(Args)]
 struct Parsing {
-    /// The configuration (TOML); default: the locale packs at and de, nothing else.
+    /// The configuration (TOML); default: empty.
     #[arg(long)]
     config: Option<PathBuf>,
     /// The date to parse on, telling implausible dates (YYYY-MM-DD); default: today (UTC).
@@ -189,38 +176,16 @@ impl Parsing {
         Ok(match &self.config {
             Some(path) => toml::from_str(&read(path)?)
                 .with_context(|| format!("parsing {}", path.display()))?,
-            None => Config {
-                locale_packs: vec!["at".to_owned(), "de".to_owned()],
-                ..Config::default()
-            },
+            None => Config::default(),
         })
     }
 
-    fn parse(&self, input: &ReceiptInput) -> anyhow::Result<ParsedReceipt> {
-        let config = self.config()?;
-        let today = self
-            .today
-            .unwrap_or_else(|| TimeZone::UTC.to_datetime(Timestamp::now()).date());
-        Ok(pipeline::parse(input, &config, &locales(&config)?, today))
-    }
-
     fn extract(&self, input: &ReceiptInput, answer: &LlmAnswer) -> anyhow::Result<ParsedReceipt> {
-        let config = self.config()?;
-        let locales = locales(&config)?;
-        let parsers: Vec<&dyn ReceiptQrParser> = locales
-            .iter()
-            .filter_map(|locale| {
-                locale
-                    .qr_parser()
-                    .map(|parser| parser as &dyn ReceiptQrParser)
-            })
-            .collect();
         Ok(extract::extract(
             input,
             answer,
-            &config,
-            &parsers,
-            locales.first().pack().currency(),
+            &self.config()?,
+            qr::PARSERS,
             self.today(),
         ))
     }
@@ -230,16 +195,15 @@ impl Parsing {
             .unwrap_or_else(|| TimeZone::UTC.to_datetime(Timestamp::now()).date())
     }
 
-    /// The configured LLM with `args` over it, and the hints for it; `None` if no model is set.
-    fn llm(&self, args: &llm::LlmArgs) -> anyhow::Result<Option<(llm::Llm, Hints)>> {
-        let config = self.config()?;
-        let hints = Hints::new(&locales(&config)?, Vec::new());
-        Ok(args.llm(config.llm)?.map(|llm| (llm, hints)))
+    /// The configured LLM with `args` over it.
+    ///
+    /// # Errors
+    ///
+    /// If no model is set in either.
+    fn llm(&self, args: &llm::LlmArgs) -> anyhow::Result<llm::Llm> {
+        args.llm(self.config()?.llm)?
+            .context("no LLM: pass --llm-model or configure [llm]")
     }
-}
-
-fn locales(config: &Config) -> anyhow::Result<LocaleSet> {
-    zettel_scan_locales::builtin_set(&config.locale_packs).context("loading the locale packs")
 }
 
 fn main() -> anyhow::Result<()> {
@@ -254,18 +218,6 @@ fn main() -> anyhow::Result<()> {
                 println!("{payload}");
             }
             Ok(())
-        }
-        Command::Parse {
-            path,
-            qr_payloads,
-            parsing,
-        } => {
-            let input = ReceiptInput {
-                ocr: read_ocr(&path)?,
-                qr_payloads,
-                captured_at: None,
-            };
-            print_json(&parsing.parse(&input)?)
         }
         Command::Scan {
             image,
@@ -284,17 +236,13 @@ fn main() -> anyhow::Result<()> {
                 qr_payloads: zettel_scan_qr::decode_image(&image),
                 captured_at: None,
             };
-            match llm {
-                Some((llm, hints)) => report(
-                    &input,
-                    Some(ocr_time),
-                    &llm,
-                    &hints,
-                    &parsing,
-                    args.record.as_deref(),
-                ),
-                None => print_json(&parsing.parse(&input)?),
-            }
+            report(
+                &input,
+                Some(ocr_time),
+                &llm,
+                &parsing,
+                args.record.as_deref(),
+            )
         }
         Command::Llm {
             path,
@@ -302,34 +250,25 @@ fn main() -> anyhow::Result<()> {
             parsing,
             llm: args,
         } => {
-            let Some((llm, hints)) = parsing.llm(&args)? else {
-                bail!("no LLM: pass --llm-model or configure [llm]");
-            };
+            let llm = parsing.llm(&args)?;
             let input = ReceiptInput {
                 ocr: read_ocr(&path)?,
                 qr_payloads,
                 captured_at: None,
             };
-            report(&input, None, &llm, &hints, &parsing, args.record.as_deref())
+            report(&input, None, &llm, &parsing, args.record.as_deref())
         }
-        Command::LlmCheck { parsing, llm } => {
-            let Some((llm, hints)) = parsing.llm(&llm)? else {
-                bail!("no LLM: pass --llm-model or configure [llm]");
-            };
-            llm::check(llm, &hints)
-        }
+        Command::LlmCheck { parsing, llm } => llm::check(parsing.llm(&llm)?),
         Command::Eval { dir } => eval::run(&dir),
     }
 }
 
 /// Prints each step of reading `input`: its OCR rows (with how long OCR took, if given), its QR
-/// codes, the answer of `llm` (written to `record` if given), the receipt extracted from it and
-/// the rules' result.
+/// codes, the answer of `llm` (written to `record` if given) and the receipt extracted from it.
 fn report(
     input: &ReceiptInput,
     ocr_time: Option<Duration>,
     llm: &llm::Llm,
-    hints: &Hints,
     parsing: &Parsing,
     record: Option<&Path>,
 ) -> anyhow::Result<()> {
@@ -343,26 +282,15 @@ fn report(
         println!("{payload}");
     }
     let text = receipt_text(&rows::rebuild(&input.ocr));
-    let reading = llm.read(&text, hints)?;
-    if let Some(country) = &reading.country {
-        let (reply, code) = &country.answer;
-        println!(
-            "== Country ({}, {}): {reply:?} -> {}",
-            llm.config.model,
-            country.cost(),
-            code.as_deref().unwrap_or("none")
-        );
-    }
-    println!("== LLM ({}, {})", llm.config.model, reading.fields.cost());
-    print_json(&reading.fields.answer)?;
+    let asked = llm.read(&text)?;
+    println!("== LLM ({}, {})", llm.config.model, asked.cost());
+    print_json(&asked.answer)?;
     if let Some(path) = record {
-        let json = serde_json::to_string_pretty(&reading.fields.answer)?;
+        let json = serde_json::to_string_pretty(&asked.answer)?;
         fs::write(path, json + "\n").with_context(|| format!("writing {}", path.display()))?;
     }
     println!("== Extracted");
-    print_json(&parsing.extract(input, &reading.fields.answer)?)?;
-    println!("== Rules");
-    print_json(&parsing.parse(input)?)
+    print_json(&parsing.extract(input, &asked.answer)?)
 }
 
 fn read(path: &Path) -> anyhow::Result<String> {
@@ -396,22 +324,11 @@ fn print_json(value: &impl serde::Serialize) -> anyhow::Result<()> {
 
 fn print_rows(ocr: &OcrResult) -> anyhow::Result<()> {
     let rows = rows::rebuild(ocr);
-    let width = rows
-        .iter()
-        .map(|row| row.text().chars().count())
-        .max()
-        .unwrap_or(0);
     for row in &rows {
         let confidence = row
             .min_confidence()
             .map_or_else(|| "-".to_owned(), |c| format!("{c:.2}"));
-        let amount = row.trailing_amount().map(|found| found.amount.to_string());
-        let line = format!(
-            "{confidence:>4}  {:<width$}  {}",
-            row.text(),
-            amount.unwrap_or_default()
-        );
-        println!("{}", line.trim_end());
+        println!("{confidence:>4}  {}", row.text());
     }
     Ok(())
 }

@@ -22,7 +22,7 @@ pub struct ParsedReceipt {
     pub merchant: Field<String>,
     pub date: Field<DateTime>,
     pub total: Field<Decimal>,
-    /// ISO 4217 code, from the locale pack.
+    /// ISO 4217 code: the receipt's, else the configured one.
     pub currency: String,
     pub payment: Field<PaymentMethod>,
     /// The last four digits of the card paid with, if printed.
@@ -54,13 +54,30 @@ pub struct Field<T> {
     pub confidence: f32,
 }
 
+impl<T> Field<T> {
+    pub(crate) fn new(value: T, source: FieldSource, confidence: f32) -> Self {
+        Field {
+            value: Some(value),
+            source,
+            confidence,
+        }
+    }
+
+    pub(crate) fn none(source: FieldSource) -> Self {
+        Field {
+            value: None,
+            source,
+            confidence: 0.0,
+        }
+    }
+}
+
 /// Where a [`Field`]'s value came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FieldSource {
     QrCode,
     Rule,
-    Ocr,
     MerchantMap,
     UserInput,
     /// The photo's metadata (such as when it was taken).
@@ -139,8 +156,6 @@ pub enum ReviewReason {
     PaymentMismatch { paid: Decimal, total: Decimal },
     /// No total was read; it is the amount handed over less the change.
     TotalFromPayment,
-    /// The total comes from OCR alone and its row was recognized with low confidence.
-    LowConfidenceTotal,
     /// The QR code's total differs from the printed one; the QR code's is used.
     TotalMismatch { qr: Decimal, ocr: Decimal },
     /// No date was found, not even the photo's.
@@ -178,7 +193,6 @@ impl ReviewReason {
             | ReviewReason::TotalFromPayment
             | ReviewReason::DateNotPrinted
             | ReviewReason::CategorySuggested
-            | ReviewReason::LowConfidenceTotal
             | ReviewReason::MissingDate
             | ReviewReason::DateFromPhoto
             | ReviewReason::ImplausibleDate

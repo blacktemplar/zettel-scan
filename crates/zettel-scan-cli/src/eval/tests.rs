@@ -12,7 +12,7 @@ fn amount(text: &str) -> Decimal {
 fn field<T>(value: Option<T>) -> Field<T> {
     Field {
         value,
-        source: FieldSource::Ocr,
+        source: FieldSource::Llm,
         confidence: 1.0,
     }
 }

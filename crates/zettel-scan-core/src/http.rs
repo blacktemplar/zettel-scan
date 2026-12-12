@@ -1,5 +1,5 @@
-//! Descriptions of HTTP requests the core wants made, and the responses it reads: the caller
-//! does the I/O.
+//! Descriptions of HTTP requests the core wants made: the caller does the I/O and hands the
+//! responses back to the module that made the request.
 
 use serde_json::Value;
 
@@ -20,11 +20,4 @@ pub struct HttpRequest {
     pub headers: Vec<(String, String)>,
     /// Sent as `application/json` if present.
     pub body: Option<Value>,
-}
-
-/// The response to an [`HttpRequest`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HttpResponse {
-    pub status: u16,
-    pub body: Vec<u8>,
 }

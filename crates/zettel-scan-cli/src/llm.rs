@@ -3,14 +3,15 @@
 
 use std::{
     env,
+    io::{self, BufRead, BufReader, IsTerminal},
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, bail};
 use clap::{Args, ValueEnum};
 use zettel_scan_core::{
-    http::{HttpRequest, HttpResponse, Method},
-    llm::{self, Hints, LlmAnswer, LlmConfig, OutputMode, Usage},
+    http::{HttpRequest, Method},
+    llm::{self, AnswerError, Hints, LlmAnswer, LlmConfig, OutputMode, Reply, ReplyStream, Usage},
 };
 
 /// The environment variable holding the LLM API's key, if it needs one.
@@ -45,7 +46,7 @@ pub(crate) struct LlmArgs {
     /// `fixtures/private/llm/<name>.<model>.json` for `eval`.
     #[arg(long = "llm-record")]
     pub(crate) record: Option<std::path::PathBuf>,
-    /// How long to wait for an answer, in seconds.
+    /// How long to wait for the answer to start, and then for each piece of it, in seconds.
     #[arg(long = "llm-timeout", default_value_t = 600)]
     timeout: u64,
 }
@@ -199,7 +200,7 @@ impl Llm {
             Country::Ask | Country::AskSeparately => {
                 let asked = self.call(
                     &llm::country_request(&self.config, key, text, categories),
-                    llm::country_reply,
+                    |reply| Ok::<_, AnswerError>(llm::country_reply(&reply.content)),
                 )?;
                 let code = llm::country(&asked.answer);
                 let hints = code
@@ -231,31 +232,34 @@ impl Llm {
 
     /// The model's answer to `request`.
     pub(crate) fn ask(&self, request: &HttpRequest) -> anyhow::Result<Asked<LlmAnswer>> {
-        self.call(request, llm::answer)
+        self.call(request, |reply| llm::answer(&reply.content))
     }
 
-    /// Sends `request` and reads its response with `read`.
+    /// Sends `request` and reads its reply with `read`.
     fn call<T, E>(
         &self,
         request: &HttpRequest,
-        read: impl FnOnce(&HttpResponse) -> Result<T, E>,
+        read: impl FnOnce(&Reply) -> Result<T, E>,
     ) -> anyhow::Result<Asked<T>>
     where
         E: std::error::Error + Send + Sync + 'static,
     {
         let start = Instant::now();
-        let response = self.send(request)?;
+        let reply = self
+            .send(request)
+            .with_context(|| format!("asking {}", self.config.model))?;
         let elapsed = start.elapsed();
-        let answer = read(&response)
-            .with_context(|| format!("reading the answer of {}", self.config.model))?;
+        let answer =
+            read(&reply).with_context(|| format!("reading the answer of {}", self.config.model))?;
         Ok(Asked {
             answer,
             elapsed,
-            usage: llm::usage(&response),
+            usage: reply.usage,
         })
     }
 
-    fn send(&self, request: &HttpRequest) -> anyhow::Result<HttpResponse> {
+    /// Sends `request` and reads the streamed reply, showing on a terminal how far it got.
+    fn send(&self, request: &HttpRequest) -> anyhow::Result<Reply> {
         let mut builder = match request.method {
             Method::Get => self.client.get(&request.url),
             Method::Post => self.client.post(&request.url),
@@ -269,14 +273,32 @@ impl Llm {
         let response = builder
             .send()
             .with_context(|| format!("sending a request to {}", request.url))?;
-        let status = response.status().as_u16();
-        let body = response
-            .bytes()
-            .with_context(|| format!("reading the response of {}", request.url))?;
-        Ok(HttpResponse {
-            status,
-            body: body.to_vec(),
-        })
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().unwrap_or_default();
+            return Err(AnswerError::Status {
+                status: status.as_u16(),
+                body,
+            }
+            .into());
+        }
+        let show = io::stderr().is_terminal();
+        let mut stream = ReplyStream::default();
+        for line in BufReader::new(response).lines() {
+            let line = line.with_context(|| format!("reading the response of {}", request.url))?;
+            stream.read_line(&line)?;
+            if show {
+                let progress = stream.progress();
+                eprint!(
+                    "\r{}: {} thinking, {} answer tokens",
+                    self.config.model, progress.thinking, progress.message
+                );
+            }
+        }
+        if show {
+            eprintln!();
+        }
+        Ok(stream.finish()?)
     }
 }
 

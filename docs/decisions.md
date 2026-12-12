@@ -582,3 +582,21 @@ only; right/caught/booked of 17 (caught: a blocking review reason other than the
   a merchant misread by OCR (`SPARO`), which a merchant rule fixes for good.
 - 4b books one wrong payment (a Debit Mastercard as credit card): 9b stays the default.
 - The rules book no wrong total either, but get 4 fewer right.
+
+## 2026-12-12: Why thinking answered nothing: Ollama's context length (VERIFY)
+
+The thinking runs (qwen3.5 with `reasoning_effort` unset) returned empty answers. Streamed, the
+Hofer receipt on qwen3.5:4b shows why: 1463 prompt and 2633 completion tokens, together exactly
+4096, `finish_reason: length`, all of it thinking. Ollama's default context length (4096 on
+machines without much GPU memory; the model supports 262144) cut the reply off before the
+answer. Small requests with thinking answer right in both JSON modes.
+
+- **A reply cut off at the token limit is its own error** (`AnswerError::CutOff`), naming
+  Ollama's `OLLAMA_CONTEXT_LENGTH`; the request cannot raise it (Ollama's OpenAI-compatible API
+  takes no `num_ctx`).
+- **Requests are streamed:** squid cut off a thinking model's silent connection after 15 minutes
+  (`read_timeout`, raised to 60 minutes in the dev container); streamed, data flows all along and
+  the CLI shows the tokens of thinking and answer so far.
+- Thinking on the four receipts 9b got wrong is still to be measured, with a larger context
+  length; at ~5 tokens/s (4b) to ~1 token/s (9b) on the laptop's CPU, thinking costs 10 to 60
+  minutes per receipt.

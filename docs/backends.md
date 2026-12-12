@@ -10,7 +10,7 @@ platform (CLI, server, app) for one I/O operation at a time.
 A `Flow<T>` is a value at its current step:
 
 - `Io(op, next)`: perform `op` (an `IoOp`: read a file, append to one, write a blob such as the
-  photo), then call `next.resume(result)` with its `IoResult`, which gives the next step;
+  photo, send an HTTP request), then call `next.resume(result)` with its `IoResult`, which gives the next step;
 - `Done(value)`;
 - `Failed(error)`.
 
@@ -20,7 +20,8 @@ asynchronously instead. Flows are built from the primitives `read_file`, `append
 `write_blob` with `and_then` and `map`.
 
 The platform answers each operation with the result of its kind (`FileContents` or `FileMissing`
-for a read, `FileWritten` for a write) or `Failed(message)`; another kind fails the flow.
+for a read, `FileWritten` for a write, `Http(response)` whatever its status) or
+`Failed(message)`; another kind fails the flow.
 
 ## The trait
 
@@ -76,12 +77,47 @@ points to a photo that is missing. A patch changes the fields it names; `jsonl::
 file and applies the patches in order. `zettel-scan-cli export receipts.jsonl` prints the bookings
 as CSV.
 
+## Firefly III (`backends::firefly`)
+
+```toml
+[backend]
+kind = "firefly"
+base_url = "https://firefly.example.org"
+```
+
+The personal access token (Firefly: Options → Profile → OAuth → Personal access tokens) is a
+secret: the CLI reads it from `ZETTEL_SCAN_FIREFLY_TOKEN`. `zettel-scan-cli backend --config ..`
+lists the asset accounts (with the ids `accounts` and `card_last4_map` need) and the categories,
+reading only.
+
+- `book`: `POST /api/v1/transactions`, a withdrawal from the account (`source_id`) to the merchant
+  (`destination_name`, an expense account created if new), with the category by name (created if
+  new), the tags, the items and what read the receipt in the notes, and the receipt id as
+  `external_id`; `error_if_duplicate_hash`, so a repeated request is refused, and the user's rules
+  applied. Then the photo: `POST /api/v1/attachments` for the new journal, and
+  `POST /api/v1/attachments/{id}/upload` with the JPEG. If attaching fails, the flow fails with
+  `NotAttached`, carrying the booking's id: the receipt is booked.
+- A booking's id is the transaction's (group) id.
+- `find_duplicates`: `GET /api/v1/search/transactions` with
+  `type:withdrawal date_on:.. amount:.. currency_is:..`.
+- `update`: reads the transaction for its journal id (404: `UnknownBooking`), then
+  `PUT /api/v1/transactions/{id}` with the changed fields.
+- `list_accounts` (asset accounts) and `list_categories` read every page.
+- A refusal is `FlowError::Rejected` with Firefly's message and the validation errors per field
+  (422); 401 says to check the token.
+
+`scan --book --dry-run` performs the reads (the duplicate search) and prints the first request
+that writes, without its headers; it stops there, as the next ones need its response.
+
+A check (`scripts/check-firefly-confined.sh`, a hook) fails if Firefly is mentioned outside its
+module, the backend selection (`config.rs`, `backends.rs`, the CLI's `book.rs`) and docs.
+
 ## Writing a backend
 
 1. A module under `crates/zettel-scan-core/src/backends/` with a type implementing
    `LedgerBackend`, built from its part of `BackendConfig` (secrets such as tokens come from the
    platform, never from `Config`).
-2. If it needs an operation that `IoOp` lacks (HTTP for a server), add it to `IoOp` and
+2. If it needs an operation that `IoOp` lacks, add it to `IoOp` and
    `IoResult`, with a primitive flow in `flow`, and teach the platforms to perform it.
 3. Its tests: `backends::tests::contract(&backend, perform)` (book, find the booking as a
    duplicate, update it), with `perform` simulating the backend's storage (as

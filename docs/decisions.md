@@ -712,3 +712,36 @@ empty value sends none (the server's default), since TOML has no null.
 - `scan --book` refuses a receipt with a blocking review reason (or a possible duplicate) unless
   `--confirm` is given, with `--merchant`/`--category` to correct those; `--dry-run` prints what
   would be written.
+
+## 2026-12-12: The Firefly backend (Phase 7c; VERIFY against the API spec)
+
+The user runs Firefly III 6.7.17; the newest API spec published (`firefly-iii/api-docs`,
+`dist/firefly-iii-v6.7.8-v1.yaml`) and the search docs (`firefly-iii/docs`) were checked,
+fetched through GitHub's API (docs.firefly-iii.org answers the proxy with 403).
+
+- **The plan's field names hold:** `type`, `date` (date-time; a receipt's local time is sent
+  without offset), `amount`, `description`, `source_id`, `destination_name`, `category_name`,
+  `tags`, `notes`; the response's `data.id` and `data.attributes.transactions[0].
+  transaction_journal_id`; attachments with `filename`, `attachable_type: TransactionJournal`,
+  `attachable_id`, and the raw bytes to `/attachments/{id}/upload` (204).
+- **Also sent:** `currency_code`, `external_id` (the receipt id, to find a booking by its
+  receipt), `error_if_duplicate_hash: true` (a request repeated after a lost response is refused
+  rather than booked twice), `apply_rules: true` (the user's Firefly rules still apply).
+- **The booking id is the transaction (group) id**, which `PUT /transactions/{id}` takes; its
+  split must name its `transaction_journal_id`, so `update` reads the transaction first (a 404
+  there is an unknown booking). Encoding both ids in the booking id would save the read but
+  leak Firefly's structure into an id meant to be opaque.
+- **Categories are free text**, not fixed as planned: Firefly creates a category named in a
+  transaction. `list_categories` still gives the existing ones, and `scan --book` offers them to
+  the LLM.
+- **Duplicates** are searched with `type:withdrawal date_on:YYYY-MM-DD amount:X currency_is:C`.
+  Whether `amount:` matches a withdrawal's amount as booked is to be seen on the real instance:
+  `scan --book --dry-run` runs that search.
+- **Photo failures:** a booking whose photo could not be attached fails with `NotAttached`
+  carrying the booking id, so that the server can retry the attachment alone (Phase 8).
+- **Dry run:** reads are performed, the first request that writes is printed (without the
+  token) and the flow stops, as the attachment needs the created journal's id.
+- The token comes from `ZETTEL_SCAN_FIREFLY_TOKEN` in the CLI, never from the configuration.
+- Firefly is confined to its module by a hook (`scripts/check-firefly-confined.sh`).
+- The user's answers: start with review (no automatic booking); tag `receipt-auto`; the account
+  ids and cards are in their configuration, not in the repository.

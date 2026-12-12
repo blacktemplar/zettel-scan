@@ -235,7 +235,7 @@ pub enum IoOp {
     ReadFile   { path: String },
     AppendFile { path: String, data: Vec<u8> },
     WriteBlob  { path: String, blob: BlobRef },
-    // Http(HttpRequest) with Firefly (7c)
+    Http(HttpRequest),      // body: none, JSON or a blob
 }
 ```
 Methods a backend can't support return a flow that immediately yields an empty result or
@@ -469,8 +469,8 @@ shaped by the simple case and Firefly cannot leak into it. With automatic bookin
 
 **7a — Shared plumbing (done)**: `flow` (above), `BookedReceipt::new` (a parsed receipt plus
 `ReceiptEdits`; the account by card, else by payment method from `Config::accounts`), a scripted
-test harness and the shared contract suite (`docs/backends.md`). HTTP joins `IoOp` with 7c:
-- I/O types, as planned (HTTP with 7c):
+test harness and the shared contract suite (`docs/backends.md`). HTTP joined `IoOp` with 7c:
+- I/O types, as planned (HTTP with 7c; `HttpRequest` keeps an absolute `url`):
   ```rust
   pub struct HttpRequest { pub method: Method, pub path: String,
                            pub headers: Vec<(String,String)>, pub body: Body }
@@ -493,7 +493,9 @@ so far, for the LLM to choose from.
   referencing the id; readers apply patches in order), tags = true.
 - Also `zettel-scan-cli export <file>` (done), which prints the JSONL as CSV (spreadsheet users).
 
-**7c — `FireflyBackend`** (module `backends::firefly`)
+**7c — `FireflyBackend`** (module `backends::firefly`) **(done**, checked against the API spec of
+6.7.8; see `docs/backends.md`. Categories are `FreeText`: Firefly creates a category named in a
+transaction. The booking id is the transaction's id; `update` reads its journal id first.**)**
 - `book` flow:
   1. `POST /api/v1/transactions` — type `withdrawal`, `date`, `amount`, `description`,
      `source_id` (asset account), `destination_name` (merchant → expense account auto-created),
@@ -517,9 +519,10 @@ so far, for the LLM to choose from.
   WebDAV for photos.
 
 **CLI**
-- `scan <photo> --book [--dry-run] [--confirm]` (done for JSON Lines): the whole flow from a
-  photo to the backend configured in `[backend]`; `--dry-run` prints the writes. A receipt that
-  needs review is booked only with `--confirm` (and `--merchant`/`--category` to correct).
+- `scan <photo> --book [--dry-run] [--confirm]` (done): the whole flow from a photo to the
+  backend configured in `[backend]`; `--dry-run` prints the writes (for Firefly the first request
+  that writes). With `--book` the LLM chooses among the backend's categories. `backend` lists the
+  backend's accounts and categories. A receipt that needs review is booked only with `--confirm` (and `--merchant`/`--category` to correct).
 
 **Done when:** both backends pass the same shared contract test suite (book → find_duplicates
 finds it → update applies) using scripted I/O; Firefly error paths (401, 422 with message surfaced)
@@ -614,10 +617,10 @@ Keep these possible by: never putting I/O in core, versioning `OcrResult`, keepi
 model selection data-driven, and keeping `FieldSource` open-ended.
 
 ## 7. Open questions for the user
-1. Firefly version in use (affects API fields)?
-2. Exact asset accounts for cash / debit / credit, and last-4 digits of cards (for the map)?
-3. Should v1 auto-book without review, or always wait for review first?
-4. Preferred tag name (default `receipt-auto`)?
+1. ~~Firefly version~~: 6.7.17.
+2. ~~Asset accounts and cards~~: answered (kept in the user's configuration, not here).
+3. ~~Auto-book?~~ Start with review: `auto_book` off.
+4. ~~Tag~~: `receipt-auto`.
 5. Where should the JSON-Lines file and photo folder live by default on the server?
 6. The server's CPU and RAM (decide the LLM's size)?
 7. Notifications: a self-hosted ntfy, the public ntfy.sh, or something else?

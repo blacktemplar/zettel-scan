@@ -34,7 +34,7 @@ pub(crate) struct LlmArgs {
     /// model's thinking off).
     #[arg(long = "llm-reasoning")]
     reasoning_effort: Option<String>,
-    /// Sent as `temperature` (default without a configuration: 0).
+    /// Sent as `temperature`; default: the model's (Qwen repeats itself endlessly at 0).
     #[arg(long = "llm-temperature")]
     temperature: Option<f32>,
     /// Asks for the items (slow) instead of a summary of what was bought.
@@ -110,13 +110,12 @@ impl LlmArgs {
     pub(crate) fn llm(&self, configured: Option<LlmConfig>) -> anyhow::Result<Option<Llm>> {
         let mut config = match (configured, &self.model) {
             (Some(config), _) => config,
-            // Without a configuration: as measured best (docs/decisions.md), deterministic and
-            // without thinking.
+            // Without a configuration: without thinking (docs/decisions.md).
             (None, Some(model)) => LlmConfig {
                 base_url: "http://localhost:11434/v1".to_owned(),
                 model: model.clone(),
                 output: OutputMode::default(),
-                temperature: Some(0.0),
+                temperature: None,
                 reasoning_effort: Some("none".to_owned()),
                 max_input_chars: None,
                 prompt: None,

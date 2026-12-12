@@ -26,11 +26,13 @@ dev container, Ollama on the host is `http://host.docker.internal:11434/v1`
 (`.devcontainer/README.md`). An API key, if the server needs one, is read from
 `ZETTEL_SCAN_LLM_API_KEY`.
 
-- **Defaults without a configuration:** `--llm-reasoning none` (turns off the thinking of models
-  that think before answering, such as Qwen 3.x: on a CPU, thinking takes minutes and thousands
-  of tokens per receipt) and `--llm-temperature 0` (the same answer every time: at the model's
-  default temperature, qwen3.5:9b read a Debit Mastercard as debit in one run and credit in the
-  next). `--llm-reasoning medium` turns thinking on.
+- **`--llm-reasoning none`** (the default without a configuration) turns off the thinking of
+  models that think before answering, such as Qwen 3.x: on a CPU, thinking takes minutes and
+  thousands of tokens per receipt. `--llm-reasoning medium` turns it on.
+- **`--llm-temperature`**: default the model's. At 0, qwen3.5:9b answered one receipt the same
+  way twice, but repeated itself on another until the token limit (as Qwen's model card warns);
+  at its default it read a Debit Mastercard once as debit, once as credit card. The user's card
+  (`card_last4_map`) decides the payment anyway.
 - **Ollama's context length:** Ollama gives a model only 4096 tokens (prompt and reply) unless
   told otherwise, on machines without much GPU memory. A receipt takes 700–1800 tokens and an
   answer without thinking ~150, but thinking takes thousands: the reply is cut off before the
@@ -54,7 +56,6 @@ base_url = "http://localhost:11434/v1"
 model = "qwen3.5:9b"
 output = "json_schema"        # or "json_object", "prompt"
 reasoning_effort = "none"
-temperature = 0.0
 # max_input_chars = 4000      # for models with a small context
 # prompt = "..."              # replaces the built-in instruction
 # items = true                # the items instead of a summary (slow)

@@ -617,10 +617,16 @@ answer. Small requests with thinking answer right in both JSON modes.
 - **`scan` and `llm` need an LLM**: without the rules, nothing else extracts. The synthetic
   fixtures, made for the rules, have no recorded answers and stay as examples of OCR results.
 
-## 2026-12-12: Temperature 0 by default
+## 2026-12-12: The model's temperature, not 0
 
 At the model's default temperature (Ollama's qwen3.5: 1), qwen3.5:9b read the SPAR receipt's
 "Debit Mastercard" as a credit card in one run and as a debit card in the recorded one; at 0 it
-answered debit card twice, in half the time (the prompt cached). Without a configuration the CLI
-sends temperature 0 and `reasoning_effort: none`; the recorded answers of the 2026-12-12 runs
-were taken at the default temperature, so a rerun at 0 may differ in single fields.
+answered debit card twice, in half the time (the prompt cached). But at 0 it repeated itself on
+the BIPA receipt until the token limit, twice (16 minutes each; Qwen's model card warns against
+greedy decoding for this reason), while a slightly different request of the same receipt
+answered in 150 tokens. So the CLI sends no temperature unless configured (the model's default)
+and, without a configuration, `reasoning_effort: none`. A wrong card kind is harmless once the
+user's card is in `card_last4_map`, which decides the payment.
+
+- **Open:** a cap on the answer's tokens (`max_tokens`), so that a repeating model fails in
+  seconds instead of filling the context; it must leave room for thinking where that is on.

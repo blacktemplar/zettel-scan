@@ -1,4 +1,4 @@
-//! `eval`: how well the pipeline reads the fixtures, per engine.
+//! `eval`: how well the recorded LLM answers, checked by `extract`, read the fixtures, per model.
 
 use std::{
     collections::BTreeMap,
@@ -14,10 +14,8 @@ use zettel_scan_core::{
     config::Config,
     extract,
     llm::LlmAnswer,
-    normalize::{Keyword, NormalizedText},
     ocr::OcrResult,
-    pipeline,
-    qr::ReceiptQrParser,
+    qr,
     receipt::{ParsedReceipt, PaymentMethod, ReceiptInput, ReviewReason},
 };
 
@@ -29,8 +27,7 @@ const ITEM_SUM_TOLERANCE: Decimal = Decimal::from_parts(5, 0, 0, false, 2);
 /// A wrong value is shown cut to this many characters.
 const MAX_SHOWN_CHARS: usize = 20;
 
-/// A fixture's `expected` file, as described in `fixtures/README.md` (the golden test in
-/// `zettel-scan-locales` reads the same format).
+/// A fixture's `expected` file, as described in `fixtures/README.md`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Fixture {
@@ -131,10 +128,10 @@ impl Counts {
     }
 }
 
-/// Parses every fixture under `dir` and `dir/private` with each engine's OCR result, and extracts
-/// it from each recorded LLM answer (engine `paddle+MODEL`), with and without QR payloads; prints
-/// a table of the fields got wrong (`?` caught by review, `✗` booked) and per engine how many
-/// were right, caught and booked.
+/// Extracts every fixture under `dir` and `dir/private` from its PaddleOCR result and each
+/// recorded LLM answer (engine `paddle+MODEL`), with and without QR payloads; prints a table of
+/// the fields got wrong (`?` caught by review, `✗` booked) and per engine how many were right,
+/// caught and booked.
 pub(crate) fn run(dir: &Path) -> anyhow::Result<()> {
     let mut table = vec![
         ["receipt", "engine", "mode"]
@@ -147,21 +144,16 @@ pub(crate) fn run(dir: &Path) -> anyhow::Result<()> {
     let mut summary: BTreeMap<(String, Mode), [Counts; FIELDS.len()]> = BTreeMap::new();
     for root in [dir.to_owned(), dir.join("private")] {
         for (name, fixture) in fixtures(&root)? {
-            let ocr = ocr_results(&root, &name)?;
+            let ocr_path = root.join("ocr").join(format!("{name}.paddle.json"));
+            if !ocr_path.exists() {
+                continue;
+            }
+            let ocr = read_ocr(&ocr_path)?;
             let answers = llm_answers(&root, &name)?;
-            let paddle = ocr.iter().find(|(engine, _)| engine == "paddle");
             for mode in Mode::ALL {
-                let mut parses = Vec::new();
-                for (engine, ocr) in &ocr {
-                    parses.push((engine.clone(), parse(&fixture.input, ocr, mode)?));
-                }
-                if let Some((_, ocr)) = paddle {
-                    for (model, answer) in &answers {
-                        let parsed = extract_with(&fixture.input, ocr, answer, mode)?;
-                        parses.push((format!("paddle+{model}"), parsed));
-                    }
-                }
-                for (engine, parsed) in parses {
+                for (model, answer) in &answers {
+                    let engine = format!("paddle+{model}");
+                    let parsed = extract_with(&fixture.input, &ocr, answer, mode);
                     let outcomes = check(&fixture.expected, &parsed);
                     let counts = summary.entry((engine.clone(), mode)).or_default();
                     for (count, outcome) in counts.iter_mut().zip(&outcomes) {
@@ -217,26 +209,6 @@ fn fixtures(root: &Path) -> anyhow::Result<Vec<(String, Fixture)>> {
     Ok(fixtures)
 }
 
-/// The OCR results of the fixture `name` under `root`, by engine.
-fn ocr_results(root: &Path, name: &str) -> anyhow::Result<Vec<(String, OcrResult)>> {
-    let prefix = format!("{name}.");
-    let mut results = Vec::new();
-    for path in files(&root.join("ocr"))? {
-        let Some(engine) = file_name(&path)
-            .strip_prefix(&prefix)
-            .and_then(|rest| rest.strip_suffix(".json"))
-        else {
-            continue;
-        };
-        // `<name>.<engine>.json` only: `bipa` must not take `bipa-2.ocrs.json`.
-        if engine.contains('.') {
-            continue;
-        }
-        results.push((engine.to_owned(), read_ocr(&path)?));
-    }
-    Ok(results)
-}
-
 /// The recorded LLM answers of the fixture `name` under `root` (`llm/<name>.<model>.json`), by
 /// model.
 fn llm_answers(root: &Path, name: &str) -> anyhow::Result<Vec<(String, LlmAnswer)>> {
@@ -278,33 +250,12 @@ fn file_name(path: &Path) -> &str {
         .unwrap_or_default()
 }
 
-fn parse(input: &FixtureInput, ocr: &OcrResult, mode: Mode) -> anyhow::Result<ParsedReceipt> {
-    let locales = zettel_scan_locales::builtin_set(&input.config.locale_packs)
-        .context("loading the locale packs")?;
-    let receipt = ReceiptInput {
-        ocr: ocr.clone(),
-        qr_payloads: match mode {
-            Mode::Qr => input.qr_payloads.clone(),
-            Mode::OcrOnly => Vec::new(),
-        },
-        captured_at: input.captured_at,
-    };
-    Ok(pipeline::parse(
-        &receipt,
-        &input.config,
-        &locales,
-        input.today,
-    ))
-}
-
 fn extract_with(
     input: &FixtureInput,
     ocr: &OcrResult,
     answer: &LlmAnswer,
     mode: Mode,
-) -> anyhow::Result<ParsedReceipt> {
-    let locales = zettel_scan_locales::builtin_set(&input.config.locale_packs)
-        .context("loading the locale packs")?;
+) -> ParsedReceipt {
     let receipt = ReceiptInput {
         ocr: ocr.clone(),
         qr_payloads: match mode {
@@ -313,22 +264,7 @@ fn extract_with(
         },
         captured_at: input.captured_at,
     };
-    let parsers: Vec<&dyn ReceiptQrParser> = locales
-        .iter()
-        .filter_map(|locale| {
-            locale
-                .qr_parser()
-                .map(|parser| parser as &dyn ReceiptQrParser)
-        })
-        .collect();
-    Ok(extract::extract(
-        &receipt,
-        answer,
-        &input.config,
-        &parsers,
-        locales.first().pack().currency(),
-        input.today,
-    ))
+    extract::extract(&receipt, answer, &input.config, qr::PARSERS, input.today)
 }
 
 /// The outcome of each of [`FIELDS`] (caught if a blocking reason other than the category's
@@ -340,8 +276,11 @@ fn extract_with(
 fn check(expected: &Fields, parsed: &ParsedReceipt) -> [Outcome; FIELDS.len()] {
     let merchant = parsed.merchant.value.as_deref();
     let merchant_right = match (&expected.merchant, merchant) {
-        (Some(expected), Some(parsed)) => Keyword::new(expected)
-            .is_some_and(|expected| NormalizedText::new(parsed).contains(&expected)),
+        (Some(expected), Some(parsed)) => {
+            let parsed = words(parsed);
+            let expected = words(expected);
+            !expected.is_empty() && expected.iter().all(|word| parsed.contains(word))
+        }
         (expected, parsed) => expected.is_none() && parsed.is_none(),
     };
     let date = parsed.date.value;
@@ -387,6 +326,19 @@ fn check(expected: &Fields, parsed: &ParsedReceipt) -> [Outcome; FIELDS.len()] {
             || format!("{} = {sum}", items.len()),
         ),
     ]
+}
+
+/// The words of `text` in uppercase, umlauts and `ß` as OCR often reads them (`Ü` as `U`).
+fn words(text: &str) -> Vec<String> {
+    text.to_uppercase()
+        .replace('Ä', "A")
+        .replace('Ö', "O")
+        .replace('Ü', "U")
+        .replace('ß', "SS")
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// `value`, or `none`.

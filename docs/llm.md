@@ -7,18 +7,18 @@ Studio, LocalAI, or a hosted API (which receives the receipt's text, never the p
 ## Trying it with the CLI
 
 ```sh
-# a photo: OCR, QR codes, the LLM's answer and the rules' result, each with its time
-zettel-scan-cli scan photo.jpg --llm-model qwen3.5:4b --llm-reasoning none --llm-temperature 0
+# a photo: OCR, QR codes, the LLM's answer and the receipt extracted from it, each with its time
+zettel-scan-cli scan photo.jpg --llm-model qwen3.5:9b
 
 # a saved OCR result (zettel-scan-cli ocr photo.jpg > receipt.json): no OCR, quicker to iterate
-zettel-scan-cli llm receipt.json --llm-model qwen3.5:4b --llm-reasoning none
+zettel-scan-cli llm receipt.json --llm-model qwen3.5:9b
 
 # the answer recorded for `eval` (fixtures/README.md)
-zettel-scan-cli llm receipt.json --llm-model qwen3.5:9b --llm-reasoning none \
+zettel-scan-cli llm receipt.json --llm-model qwen3.5:9b \
   --llm-record fixtures/private/llm/receipt.qwen3.5-9b.json
 
 # which output modes the endpoint supports
-zettel-scan-cli llm-check --llm-model qwen3.5:4b
+zettel-scan-cli llm-check --llm-model qwen3.5:9b
 ```
 
 The endpoint defaults to Ollama on `http://localhost:11434/v1`; `--llm-url` names another. In the
@@ -26,8 +26,13 @@ dev container, Ollama on the host is `http://host.docker.internal:11434/v1`
 (`.devcontainer/README.md`). An API key, if the server needs one, is read from
 `ZETTEL_SCAN_LLM_API_KEY`.
 
-- **`--llm-reasoning none`** turns off the thinking of models that think before answering (Qwen
-  3.x): on a CPU, thinking takes minutes and thousands of tokens per receipt.
+- **`--llm-reasoning none`** (the default without a configuration) turns off the thinking of
+  models that think before answering, such as Qwen 3.x: on a CPU, thinking takes minutes and
+  thousands of tokens per receipt. `--llm-reasoning medium` turns it on.
+- **`--llm-temperature`**: default the model's. At 0, qwen3.5:9b answered one receipt the same
+  way twice, but repeated itself on another until the token limit (as Qwen's model card warns);
+  at its default it read a Debit Mastercard once as debit, once as credit card. The user's card
+  (`card_last4_map`) decides the payment anyway.
 - **Ollama's context length:** Ollama gives a model only 4096 tokens (prompt and reply) unless
   told otherwise, on machines without much GPU memory. A receipt takes 700–1800 tokens and an
   answer without thinking ~150, but thinking takes thousands: the reply is cut off before the
@@ -37,9 +42,6 @@ dev container, Ollama on the host is `http://host.docker.internal:11434/v1`
   while a model thinks (proxies cut off a silent one); on a terminal the CLI shows the tokens of
   thinking and of the answer so far. `--llm-timeout` (default 600 s) is how long it waits for
   the reply to start, and then for each piece of it.
-- **`--llm-country`**: which country hints the model gets: `config` (default: the configured
-  locale packs'), `none`, `ask` (the model names the country first, in the same conversation)
-  or `ask-separately`; measured without effect (`docs/decisions.md`), so `none` is the plan.
 - **`--llm-output`**: `json-schema` (default: the server constrains the answer to the schema),
   `json-object` (to JSON only) or `prompt` (no constraint; the JSON is taken from the reply).
   The schema is in the prompt in every mode.
@@ -47,14 +49,13 @@ dev container, Ollama on the host is `http://host.docker.internal:11434/v1`
 ## In the configuration
 
 ```toml
-locale_packs = ["at", "de"]
+currency = "EUR"              # of receipts that name none (the default)
 
 [llm]
 base_url = "http://localhost:11434/v1"
-model = "qwen3.5:4b"
+model = "qwen3.5:9b"
 output = "json_schema"        # or "json_object", "prompt"
 reasoning_effort = "none"
-temperature = 0.0
 # max_input_chars = 4000      # for models with a small context
 # prompt = "..."              # replaces the built-in instruction
 # items = true                # the items instead of a summary (slow)
@@ -64,9 +65,9 @@ The command line's `--llm-*` options override these.
 
 ## What the model is asked
 
-The receipt's rows as text, an instruction (`DEFAULT_PROMPT` in `zettel_scan_core::llm`), the
-countries, currencies and date formats of the configured locale packs, and the JSON schema of the
-answer: merchant, VAT id, date, time, total, amount handed over, change, currency, payment method,
+The receipt's rows as text, an instruction (`DEFAULT_PROMPT` in `zettel_scan_core::llm`, in
+English without words of any receipt's language), the user's categories if any, and the JSON
+schema of the answer: merchant, VAT id, date, time, total, amount handed over, change, currency, payment method,
 the card's last four digits, a summary of what was bought in a few words, and a category.
 `--llm-items` (`items = true`) asks for the items instead: the answer gets several times longer,
 which on a CPU costs minutes per receipt. The model copies values as printed; code

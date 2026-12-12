@@ -600,3 +600,33 @@ answer. Small requests with thinking answer right in both JSON modes.
 - Thinking on the four receipts 9b got wrong is still to be measured, with a larger context
   length; at ~5 tokens/s (4b) to ~1 token/s (9b) on the laptop's CPU, thinking costs 10 to 60
   minutes per receipt.
+## 2026-12-12: The rules removed (Phase 6c)
+
+- **Deleted:** the rule extraction (`pipeline`, `normalize`, `amount`, the locale packs with
+  their keywords and date formats, `zettel-scan-locales`), the golden test with its snapshots
+  (it parsed with the rules; `eval` scores `extract` on recorded answers, unit tests cover its
+  checks), `zettel-scan-ocrs`, and the CLI's `parse` and `--llm-country`. `eval` with the
+  recorded answers gives the same table as before.
+- **The QR parsers moved into the core** (`qr::{RksvParser, DsfinvkParser, PARSERS}`): they are
+  pure code with the core's dependencies, and with the packs gone `zettel-scan-locales` held
+  nothing else. `extract` still takes the parsers, so that tests pass a fake one.
+- **`Config::currency`** (`Currency`, three uppercase letters, default `EUR`) replaces
+  `locale_packs`: it is the currency of a receipt whose answer names none.
+- **The merchant check of `eval`** compares uppercase words with umlauts folded (`Sutterlüty`
+  in `SUTTERLUTY Dornbirn`), instead of the packs' keyword normalization.
+- **`scan` and `llm` need an LLM**: without the rules, nothing else extracts. The synthetic
+  fixtures, made for the rules, have no recorded answers and stay as examples of OCR results.
+
+## 2026-12-12: The model's temperature, not 0
+
+At the model's default temperature (Ollama's qwen3.5: 1), qwen3.5:9b read the SPAR receipt's
+"Debit Mastercard" as a credit card in one run and as a debit card in the recorded one; at 0 it
+answered debit card twice, in half the time (the prompt cached). But at 0 it repeated itself on
+the BIPA receipt until the token limit, twice (16 minutes each; Qwen's model card warns against
+greedy decoding for this reason), while a slightly different request of the same receipt
+answered in 150 tokens. So the CLI sends no temperature unless configured (the model's default)
+and, without a configuration, `reasoning_effort: none`. A wrong card kind is harmless once the
+user's card is in `card_last4_map`, which decides the payment.
+
+- **Open:** a cap on the answer's tokens (`max_tokens`), so that a repeating model fails in
+  seconds instead of filling the context; it must leave room for thinking where that is on.

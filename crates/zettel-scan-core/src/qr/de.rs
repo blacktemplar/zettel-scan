@@ -8,13 +8,12 @@ use jiff::{
     tz::TimeZone,
 };
 use rust_decimal::Decimal;
-use zettel_scan_core::{
-    amount::DecimalSeparator,
+
+use super::{exact_amount, is_base64};
+use crate::{
     qr::{QrPayment, QrPaymentMethod, QrReceiptData, QrReceiptKind, ReceiptQrParser},
     receipt::VatAmount,
 };
-
-use super::{exact_amount, is_base64};
 
 /// Parses the QR code that German cash registers print on receipts (DSFinV-K, Anhang I), 12
 /// fields separated by `;`: `V0`, register serial number, `Kassenbeleg-V1`, process data
@@ -81,7 +80,7 @@ impl ReceiptQrParser for DsfinvkParser {
         let mut total = Decimal::ZERO;
         let mut vat = Vec::new();
         for (text, rate) in amounts.into_iter().zip(SLOT_RATES) {
-            let gross = exact_amount(text, DecimalSeparator::Dot)?;
+            let gross = exact_amount(text, '.')?;
             total = total.checked_add(gross)?;
             if !gross.is_zero() {
                 vat.push(VatAmount {
@@ -158,7 +157,7 @@ fn parse_time(text: &str) -> Option<DateTime> {
 /// `<amount>:Bar` or `<amount>:Unbar`, optionally followed by `:<currency>`.
 fn parse_payment(text: &str) -> Option<QrPayment> {
     let mut parts = text.split(':');
-    let amount = exact_amount(parts.next()?, DecimalSeparator::Dot)?;
+    let amount = exact_amount(parts.next()?, '.')?;
     let method = match parts.next()? {
         "Bar" => QrPaymentMethod::Cash,
         "Unbar" => QrPaymentMethod::NonCash,

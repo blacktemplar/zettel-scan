@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OcrResult {
     pub schema_version: SchemaVersion,
-    /// The engine that produced the result: `"mlkit"`, `"apple-vision"`, `"ocrs"`,
+    /// The engine that produced the result: `"paddle"`, `"mlkit"`, `"apple-vision"`,
     /// `"remote:<name>"`, ..
     pub engine: String,
     /// Width of the image in pixels.

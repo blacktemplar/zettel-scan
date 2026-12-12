@@ -14,9 +14,9 @@ use crate::{
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// The codes of the locale packs to read receipts with, e.g. `["at", "de"]`; on a tie the
-    /// first wins.
-    pub locale_packs: Vec<String>,
+    /// The currency of receipts that name none (default `EUR`).
+    #[serde(default)]
+    pub currency: Currency,
     /// The user's cards by their last four digits; a card found here decides the payment method.
     #[serde(default)]
     pub card_last4_map: BTreeMap<CardLast4, CardAccount>,
@@ -26,6 +26,43 @@ pub struct Config {
     /// The LLM reading receipts; `None`: none is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub llm: Option<LlmConfig>,
+}
+
+/// An ISO 4217 currency code: three uppercase ASCII letters.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Currency(String);
+
+impl Currency {
+    /// `code` if it is three uppercase ASCII letters.
+    pub fn new(code: &str) -> Option<Self> {
+        (code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase()))
+            .then(|| Currency(code.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Default for Currency {
+    fn default() -> Self {
+        Currency("EUR".to_owned())
+    }
+}
+
+impl TryFrom<String> for Currency {
+    type Error = String;
+
+    fn try_from(code: String) -> Result<Self, Self::Error> {
+        Currency::new(&code).ok_or_else(|| format!("{code:?} is no ISO 4217 currency code"))
+    }
+}
+
+impl From<Currency> for String {
+    fn from(currency: Currency) -> Self {
+        currency.0
+    }
 }
 
 /// A card of the user and the account it pays from.
@@ -136,7 +173,7 @@ mod tests {
     #[test]
     fn reads_a_full_config() {
         let config: Config = serde_json::from_value(json!({
-            "locale_packs": ["at"],
+            "currency": "CHF",
             "card_last4_map": {
                 "1234": { "kind": "debit", "account": { "id": "7", "name": "Giro" } },
             },
@@ -147,7 +184,7 @@ mod tests {
         }))
         .unwrap();
 
-        assert_eq!(config.locale_packs, ["at"]);
+        assert_eq!(config.currency.as_str(), "CHF");
         let card = &config.card_last4_map[&CardLast4::new("1234").unwrap()];
         assert_eq!(card.kind, CardKind::Debit);
         assert_eq!(card.account.name, "Giro");
@@ -162,9 +199,10 @@ mod tests {
     }
 
     #[test]
-    fn maps_and_rules_default_to_empty() {
-        let config: Config = serde_json::from_value(json!({ "locale_packs": ["at"] })).unwrap();
+    fn defaults_to_euro_and_no_maps_and_rules() {
+        let config: Config = serde_json::from_value(json!({})).unwrap();
 
+        assert_eq!(config.currency.as_str(), "EUR");
         assert!(config.card_last4_map.is_empty());
         assert!(config.merchant_map.is_empty());
     }
@@ -173,7 +211,7 @@ mod tests {
     fn rejects_card_keys_that_are_not_four_digits() {
         let card = json!({ "kind": "credit", "account": { "id": "1", "name": "" } });
         for key in ["123", "12345", "12a4"] {
-            let config = json!({ "locale_packs": [], "card_last4_map": { key: card.clone() } });
+            let config = json!({ "card_last4_map": { key: card.clone() } });
 
             assert!(serde_json::from_value::<Config>(config).is_err(), "{key:?}");
         }
@@ -182,7 +220,6 @@ mod tests {
     #[test]
     fn rejects_an_invalid_merchant_pattern() {
         let config = json!({
-            "locale_packs": [],
             "merchant_map": [{ "pattern": "(billa", "merchant": "BILLA", "category": null }],
         });
 
@@ -190,9 +227,21 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_currency_that_is_no_code() {
+        for code in ["eur", "EURO", "€"] {
+            let config = json!({ "currency": code });
+
+            assert!(
+                serde_json::from_value::<Config>(config).is_err(),
+                "{code:?}"
+            );
+        }
+    }
+
+    #[test]
     fn round_trips_through_json() {
         let json = json!({
-            "locale_packs": ["de"],
+            "currency": "EUR",
             "card_last4_map": {
                 "0042": { "kind": "credit", "account": { "id": "3", "name": "Visa" } },
             },

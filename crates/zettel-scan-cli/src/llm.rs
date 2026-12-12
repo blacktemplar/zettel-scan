@@ -11,7 +11,7 @@ use anyhow::{Context, bail};
 use clap::{Args, ValueEnum};
 use zettel_scan_core::{
     http::{HttpRequest, Method},
-    llm::{self, AnswerError, Hints, LlmAnswer, LlmConfig, OutputMode, Reply, ReplyStream, Usage},
+    llm::{self, AnswerError, LlmAnswer, LlmConfig, OutputMode, Reply, ReplyStream, Usage},
 };
 
 /// The environment variable holding the LLM API's key, if it needs one.
@@ -30,18 +30,16 @@ pub(crate) struct LlmArgs {
     /// How the answer's JSON is enforced.
     #[arg(long = "llm-output", value_enum)]
     output: Option<Output>,
-    /// Sent as `reasoning_effort` (`none` turns a thinking model's thinking off).
+    /// Sent as `reasoning_effort` (`none`, the default without a configuration, turns a thinking
+    /// model's thinking off).
     #[arg(long = "llm-reasoning")]
     reasoning_effort: Option<String>,
-    /// Sent as `temperature`.
+    /// Sent as `temperature`; default: the model's (Qwen repeats itself endlessly at 0).
     #[arg(long = "llm-temperature")]
     temperature: Option<f32>,
     /// Asks for the items (slow) instead of a summary of what was bought.
     #[arg(long = "llm-items")]
     items: bool,
-    /// Which hints the model gets about the receipt's country.
-    #[arg(long = "llm-country", value_enum, default_value_t = Country::Config)]
-    country: Country,
     /// Writes the LLM's answer (JSON) to this file, e.g.
     /// `fixtures/private/llm/<name>.<model>.json` for `eval`.
     #[arg(long = "llm-record")]
@@ -49,20 +47,6 @@ pub(crate) struct LlmArgs {
     /// How long to wait for the answer to start, and then for each piece of it, in seconds.
     #[arg(long = "llm-timeout", default_value_t = 600)]
     timeout: u64,
-}
-
-/// Which hints the model gets about the receipt's country (its currency, date formats and
-/// payment words).
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum Country {
-    /// None.
-    None,
-    /// Those of the configured locale packs.
-    Config,
-    /// Those of the country the model names when asked first, in the same conversation.
-    Ask,
-    /// Those of the country the model names when asked first, in a request of its own.
-    AskSeparately,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -113,17 +97,9 @@ impl<T> Asked<T> {
     }
 }
 
-/// What an LLM read on a receipt: the country it named, if it was asked, and the answer.
-pub(crate) struct Reading {
-    /// The model's reply and the locale pack's code it named, if any.
-    pub(crate) country: Option<Asked<(String, Option<String>)>>,
-    pub(crate) fields: Asked<LlmAnswer>,
-}
-
 /// An LLM endpoint to ask.
 pub(crate) struct Llm {
     pub(crate) config: LlmConfig,
-    country: Country,
     api_key: Option<String>,
     client: reqwest::blocking::Client,
 }
@@ -134,12 +110,13 @@ impl LlmArgs {
     pub(crate) fn llm(&self, configured: Option<LlmConfig>) -> anyhow::Result<Option<Llm>> {
         let mut config = match (configured, &self.model) {
             (Some(config), _) => config,
+            // Without a configuration: without thinking (docs/decisions.md).
             (None, Some(model)) => LlmConfig {
                 base_url: "http://localhost:11434/v1".to_owned(),
                 model: model.clone(),
                 output: OutputMode::default(),
                 temperature: None,
-                reasoning_effort: None,
+                reasoning_effort: Some("none".to_owned()),
                 max_input_chars: None,
                 prompt: None,
                 items: false,
@@ -170,7 +147,6 @@ impl LlmArgs {
             .context("creating the HTTP client")?;
         Ok(Some(Llm {
             config,
-            country: self.country,
             api_key: env::var(API_KEY_VAR).ok().filter(|key| !key.is_empty()),
             client,
         }))
@@ -178,56 +154,14 @@ impl LlmArgs {
 }
 
 impl Llm {
-    /// What the model reads on the receipt `text`, given the hints its [`Country`] mode says:
-    /// `configured` (the configured locale packs' hints) or the named country's.
-    pub(crate) fn read(&self, text: &str, configured: &Hints) -> anyhow::Result<Reading> {
-        let key = self.api_key.as_deref();
-        let categories = &configured.categories;
-        let none = Hints {
-            categories: categories.clone(),
-            ..Hints::default()
-        };
-        let request = |hints: &Hints| llm::request(&self.config, key, text, hints);
-        match self.country {
-            Country::None => Ok(Reading {
-                country: None,
-                fields: self.ask(&request(&none))?,
-            }),
-            Country::Config => Ok(Reading {
-                country: None,
-                fields: self.ask(&request(configured))?,
-            }),
-            Country::Ask | Country::AskSeparately => {
-                let asked = self.call(
-                    &llm::country_request(&self.config, key, text, categories),
-                    |reply| Ok::<_, AnswerError>(llm::country_reply(&reply.content)),
-                )?;
-                let code = llm::country(&asked.answer);
-                let hints = code
-                    .as_deref()
-                    .and_then(|code| zettel_scan_locales::builtin_set(&[code]).ok())
-                    .map_or(none, |locales| Hints::new(&locales, categories.clone()));
-                let fields = if self.country == Country::Ask {
-                    self.ask(&llm::request_after_country(
-                        &self.config,
-                        key,
-                        text,
-                        &asked.answer,
-                        &hints,
-                    ))?
-                } else {
-                    self.ask(&request(&hints))?
-                };
-                Ok(Reading {
-                    country: Some(Asked {
-                        answer: (asked.answer, code),
-                        elapsed: asked.elapsed,
-                        usage: asked.usage,
-                    }),
-                    fields,
-                })
-            }
-        }
+    /// What the model reads on the receipt `text`.
+    pub(crate) fn read(&self, text: &str) -> anyhow::Result<Asked<LlmAnswer>> {
+        self.ask(&llm::request(
+            &self.config,
+            self.api_key.as_deref(),
+            text,
+            &[],
+        ))
     }
 
     /// The model's answer to `request`.
@@ -308,7 +242,7 @@ const CHECK_RECEIPT: &str =
 
 /// Sends a small receipt to `llm` in each output mode and prints which give an answer, and how
 /// long each took.
-pub(crate) fn check(mut llm: Llm, hints: &Hints) -> anyhow::Result<()> {
+pub(crate) fn check(mut llm: Llm) -> anyhow::Result<()> {
     let mut working = Vec::new();
     for output in [Output::JsonSchema, Output::JsonObject, Output::Prompt] {
         llm.config.output = output.into();
@@ -316,7 +250,7 @@ pub(crate) fn check(mut llm: Llm, hints: &Hints) -> anyhow::Result<()> {
             .to_possible_value()
             .map(|value| value.get_name().to_owned())
             .unwrap_or_default();
-        let request = llm::request(&llm.config, llm.api_key.as_deref(), CHECK_RECEIPT, hints);
+        let request = llm::request(&llm.config, llm.api_key.as_deref(), CHECK_RECEIPT, &[]);
         match llm.ask(&request) {
             Ok(asked) => {
                 let right = asked.answer.total.as_deref() == Some("1,49");

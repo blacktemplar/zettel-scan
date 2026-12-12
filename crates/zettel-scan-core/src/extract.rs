@@ -11,9 +11,8 @@ use regex::Regex;
 use rust_decimal::Decimal;
 
 use crate::{
-    config::{Config, MerchantKey, MerchantRule},
+    config::{Config, Currency, MerchantKey, MerchantRule},
     llm::{LlmAnswer, PaymentAnswer},
-    pipeline::{DESCRIPTION_MAX_CHARS, collapse_spaces, truncate},
     qr::{QrPaymentMethod, QrReceiptData, QrReceiptKind, ReceiptQrParser},
     receipt::{
         CardLast4, Field, FieldSource, LineItem, ParsedReceipt, PaymentMethod, ReceiptInput,
@@ -21,6 +20,9 @@ use crate::{
     },
     rows::{self, Row},
 };
+
+/// A description is cut to this many characters.
+pub(crate) const DESCRIPTION_MAX_CHARS: usize = 100;
 
 /// The confidence of an LLM's value that passed its checks.
 const CHECKED_CONFIDENCE: f32 = 0.9;
@@ -35,14 +37,13 @@ const DERIVED_CONFIDENCE: f32 = 0.5;
 const MERCHANT_PATTERN_ROWS: usize = 5;
 
 /// Extracts the fields of the receipt in `input` from the LLM's `answer` and the QR codes any of
-/// `qr_parsers` reads, with the user's rules of `cfg`; `currency` is the receipt's if neither the
-/// answer nor the QR code tells. `today` (receipt-local) tells implausible dates.
+/// `qr_parsers` reads (in production [`qr::PARSERS`](crate::qr::PARSERS)), with the user's rules
+/// and currency of `cfg`. `today` (receipt-local) tells implausible dates.
 pub fn extract(
     input: &ReceiptInput,
     answer: &LlmAnswer,
     cfg: &Config,
-    qr_parsers: &[&dyn ReceiptQrParser],
-    currency: &str,
+    qr_parsers: &[&(dyn ReceiptQrParser + Sync)],
     today: Date,
 ) -> ParsedReceipt {
     let rows = rows::rebuild(&input.ocr);
@@ -88,10 +89,9 @@ pub fn extract(
     let currency = answer
         .currency
         .as_deref()
-        .map(str::trim)
-        .filter(|code| code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase()))
-        .unwrap_or(currency)
-        .to_owned();
+        .and_then(|code| Currency::new(code.trim()))
+        .unwrap_or_else(|| cfg.currency.clone())
+        .into();
     ParsedReceipt {
         merchant,
         date,
@@ -472,6 +472,22 @@ fn description(merchant: Option<&str>, answer: &LlmAnswer) -> String {
         (None, _) => summary,
     };
     truncate(&description, DESCRIPTION_MAX_CHARS)
+}
+
+/// `text`, or its first `max - 1` characters and `…` if it is longer than `max`.
+fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut truncated: String = text.chars().take(max - 1).collect();
+    truncated.truncate(truncated.trim_end().len());
+    truncated.push('…');
+    truncated
+}
+
+/// `text` trimmed, with each run of whitespace replaced by one space.
+fn collapse_spaces(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]

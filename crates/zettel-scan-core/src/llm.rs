@@ -50,9 +50,10 @@ pub struct LlmConfig {
     /// Sent as `temperature`; `None` leaves the server's default.
     #[serde(default)]
     pub temperature: Option<f32>,
-    /// Sent as `reasoning_effort` (e.g. `none`, to turn a thinking model's thinking off).
-    #[serde(default)]
-    pub reasoning_effort: Option<String>,
+    /// Sent as `reasoning_effort`; default [`DEFAULT_REASONING_EFFORT`]. Empty: not sent, the
+    /// server's default.
+    #[serde(default = "default_reasoning_effort")]
+    pub reasoning_effort: String,
     /// The receipt's text is cut to this many characters.
     #[serde(default)]
     pub max_input_chars: Option<usize>,
@@ -68,6 +69,14 @@ pub struct LlmConfig {
     /// must read images.
     #[serde(default = "default_image_megapixels")]
     pub image_megapixels: f32,
+}
+
+/// The default of [`LlmConfig::reasoning_effort`]: a thinking model's thinking off, as it takes
+/// minutes on a CPU.
+pub const DEFAULT_REASONING_EFFORT: &str = "none";
+
+fn default_reasoning_effort() -> String {
+    DEFAULT_REASONING_EFFORT.to_owned()
 }
 
 /// The default of [`LlmConfig::image_megapixels`]: enough to read a receipt's print.
@@ -162,8 +171,11 @@ fn chat(
     if let Some(temperature) = config.temperature {
         body.insert("temperature".to_owned(), json!(temperature));
     }
-    if let Some(effort) = &config.reasoning_effort {
-        body.insert("reasoning_effort".to_owned(), json!(effort));
+    if !config.reasoning_effort.is_empty() {
+        body.insert(
+            "reasoning_effort".to_owned(),
+            json!(config.reasoning_effort),
+        );
     }
     match (config.output, schema) {
         (OutputMode::JsonSchema, Some(schema)) => {

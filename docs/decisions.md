@@ -683,3 +683,10 @@ copied with its printed minus (`-15,01`), so handed over less change was not the
 - Now no false alarm with the photo (0 of 15), none for 9b text only (0 of 13); 4b keeps one
   where OCR read `50,00` as `500` and it copied that: the receipt's numbers do not add up, so
   review is right.
+
+## 2026-12-12: Thinking off by default in the configuration too
+
+A configuration's `[llm]` without `reasoning_effort` sent none, so Qwen thought: booking one
+receipt took 31 minutes and 4431 tokens instead of 2 minutes. Only the CLI without a
+configuration turned thinking off. Now `reasoning_effort` defaults to `none` everywhere; an
+empty value sends none (the server's default), since TOML has no null.

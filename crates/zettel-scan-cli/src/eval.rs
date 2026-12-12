@@ -12,10 +12,13 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use zettel_scan_core::{
     config::Config,
+    extract,
+    llm::LlmAnswer,
     normalize::{Keyword, NormalizedText},
     ocr::OcrResult,
     pipeline,
-    receipt::{ParsedReceipt, PaymentMethod, ReceiptInput},
+    qr::ReceiptQrParser,
+    receipt::{ParsedReceipt, PaymentMethod, ReceiptInput, ReviewReason},
 };
 
 use crate::{read, read_ocr};
@@ -76,36 +79,62 @@ impl Mode {
 /// The checked fields, in the order of [`check`]'s outcomes.
 const FIELDS: [&str; 6] = ["merchant", "date", "time", "total", "payment", "items"];
 
-/// What a parse got of a field: right, or wrong with what it got.
+/// What a parse got of a field: right, or wrong with what it got: caught (the receipt goes to
+/// review) or booked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Outcome {
     Right,
-    Wrong(String),
+    Caught(String),
+    Booked(String),
 }
 
 impl Outcome {
-    fn of(right: bool, got: impl FnOnce() -> String) -> Self {
-        if right {
-            Outcome::Right
-        } else {
-            Outcome::Wrong(got())
+    /// The outcome of a field of a receipt that `needs_review`.
+    fn of(right: bool, needs_review: bool, got: impl FnOnce() -> String) -> Self {
+        match (right, needs_review) {
+            (true, _) => Outcome::Right,
+            (false, true) => Outcome::Caught(got()),
+            (false, false) => Outcome::Booked(got()),
         }
     }
 
     fn cell(&self) -> String {
-        match self {
-            Outcome::Right => "ok".to_owned(),
-            Outcome::Wrong(got) if got.chars().count() > MAX_SHOWN_CHARS => {
-                let cut: String = got.chars().take(MAX_SHOWN_CHARS - 1).collect();
-                format!("✗ {cut}…")
-            }
-            Outcome::Wrong(got) => format!("✗ {got}"),
+        let (mark, got) = match self {
+            Outcome::Right => return "ok".to_owned(),
+            Outcome::Caught(got) => ("?", got),
+            Outcome::Booked(got) => ("✗", got),
+        };
+        if got.chars().count() > MAX_SHOWN_CHARS {
+            let cut: String = got.chars().take(MAX_SHOWN_CHARS - 1).collect();
+            format!("{mark} {cut}…")
+        } else {
+            format!("{mark} {got}")
         }
     }
 }
 
-/// Parses every fixture under `dir` and `dir/private` with each engine's OCR result, with and
-/// without QR payloads, and prints a table of the fields got wrong and a summary per engine.
+/// How many parses got a field right, wrong but caught, and wrong and booked.
+#[derive(Debug, Clone, Copy, Default)]
+struct Counts {
+    right: usize,
+    caught: usize,
+    booked: usize,
+}
+
+impl Counts {
+    fn add(&mut self, outcome: &Outcome) {
+        match outcome {
+            Outcome::Right => self.right += 1,
+            Outcome::Caught(_) => self.caught += 1,
+            Outcome::Booked(_) => self.booked += 1,
+        }
+    }
+}
+
+/// Parses every fixture under `dir` and `dir/private` with each engine's OCR result, and extracts
+/// it from each recorded LLM answer (engine `paddle+MODEL`), with and without QR payloads; prints
+/// a table of the fields got wrong (`?` caught by review, `✗` booked) and per engine how many
+/// were right, caught and booked.
 pub(crate) fn run(dir: &Path) -> anyhow::Result<()> {
     let mut table = vec![
         ["receipt", "engine", "mode"]
@@ -114,17 +143,29 @@ pub(crate) fn run(dir: &Path) -> anyhow::Result<()> {
             .map(str::to_owned)
             .collect::<Vec<_>>(),
     ];
-    // (engine, mode) → right per field, and the number of parses.
-    let mut summary: BTreeMap<(String, Mode), ([usize; FIELDS.len()], usize)> = BTreeMap::new();
+    // (engine, mode) → the counts per field.
+    let mut summary: BTreeMap<(String, Mode), [Counts; FIELDS.len()]> = BTreeMap::new();
     for root in [dir.to_owned(), dir.join("private")] {
         for (name, fixture) in fixtures(&root)? {
-            for (engine, ocr) in ocr_results(&root, &name)? {
-                for mode in Mode::ALL {
-                    let outcomes = check(&fixture.expected, &parse(&fixture.input, &ocr, mode)?);
-                    let (right, parses) = summary.entry((engine.clone(), mode)).or_default();
-                    *parses += 1;
-                    for (count, outcome) in right.iter_mut().zip(&outcomes) {
-                        *count += usize::from(*outcome == Outcome::Right);
+            let ocr = ocr_results(&root, &name)?;
+            let answers = llm_answers(&root, &name)?;
+            let paddle = ocr.iter().find(|(engine, _)| engine == "paddle");
+            for mode in Mode::ALL {
+                let mut parses = Vec::new();
+                for (engine, ocr) in &ocr {
+                    parses.push((engine.clone(), parse(&fixture.input, ocr, mode)?));
+                }
+                if let Some((_, ocr)) = paddle {
+                    for (model, answer) in &answers {
+                        let parsed = extract_with(&fixture.input, ocr, answer, mode)?;
+                        parses.push((format!("paddle+{model}"), parsed));
+                    }
+                }
+                for (engine, parsed) in parses {
+                    let outcomes = check(&fixture.expected, &parsed);
+                    let counts = summary.entry((engine.clone(), mode)).or_default();
+                    for (count, outcome) in counts.iter_mut().zip(&outcomes) {
+                        count.add(outcome);
                     }
                     table.push(
                         [name.clone(), engine.clone(), mode.name().to_owned()]
@@ -145,14 +186,19 @@ pub(crate) fn run(dir: &Path) -> anyhow::Result<()> {
             .map(str::to_owned)
             .collect::<Vec<_>>(),
     ];
-    for ((engine, mode), (right, parses)) in &summary {
+    for ((engine, mode), counts) in &summary {
         totals.push(
             [engine.clone(), mode.name().to_owned()]
                 .into_iter()
-                .chain(right.iter().map(|count| format!("{count}/{parses}")))
+                .chain(
+                    counts
+                        .iter()
+                        .map(|count| format!("{}/{}/{}", count.right, count.caught, count.booked)),
+                )
                 .collect(),
         );
     }
+    println!("right/caught/booked of each field:");
     print_table(&totals);
     Ok(())
 }
@@ -189,6 +235,25 @@ fn ocr_results(root: &Path, name: &str) -> anyhow::Result<Vec<(String, OcrResult
         results.push((engine.to_owned(), read_ocr(&path)?));
     }
     Ok(results)
+}
+
+/// The recorded LLM answers of the fixture `name` under `root` (`llm/<name>.<model>.json`), by
+/// model.
+fn llm_answers(root: &Path, name: &str) -> anyhow::Result<Vec<(String, LlmAnswer)>> {
+    let prefix = format!("{name}.");
+    let mut answers = Vec::new();
+    for path in files(&root.join("llm"))? {
+        let Some(model) = file_name(&path)
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        let answer = serde_json::from_str(&read(&path)?)
+            .with_context(|| format!("parsing {}", path.display()))?;
+        answers.push((model.to_owned(), answer));
+    }
+    Ok(answers)
 }
 
 /// The files in `dir`, sorted by name; none if `dir` does not exist.
@@ -232,7 +297,42 @@ fn parse(input: &FixtureInput, ocr: &OcrResult, mode: Mode) -> anyhow::Result<Pa
     ))
 }
 
-/// The outcome of each of [`FIELDS`]:
+fn extract_with(
+    input: &FixtureInput,
+    ocr: &OcrResult,
+    answer: &LlmAnswer,
+    mode: Mode,
+) -> anyhow::Result<ParsedReceipt> {
+    let locales = zettel_scan_locales::builtin_set(&input.config.locale_packs)
+        .context("loading the locale packs")?;
+    let receipt = ReceiptInput {
+        ocr: ocr.clone(),
+        qr_payloads: match mode {
+            Mode::Qr => input.qr_payloads.clone(),
+            Mode::OcrOnly => Vec::new(),
+        },
+        captured_at: input.captured_at,
+    };
+    let parsers: Vec<&dyn ReceiptQrParser> = locales
+        .iter()
+        .filter_map(|locale| {
+            locale
+                .qr_parser()
+                .map(|parser| parser as &dyn ReceiptQrParser)
+        })
+        .collect();
+    Ok(extract::extract(
+        &receipt,
+        answer,
+        &input.config,
+        &parsers,
+        locales.first().pack().currency(),
+        input.today,
+    ))
+}
+
+/// The outcome of each of [`FIELDS`] (caught if a blocking reason other than the category's
+/// sends the receipt to review):
 /// - merchant: the expected name's words are in the parsed one (`HOFER` in `HOFER KG`);
 /// - date, time: the same day, the same hour and minute (printed times often lack seconds);
 /// - total, payment: equal;
@@ -250,18 +350,29 @@ fn check(expected: &Fields, parsed: &ParsedReceipt) -> [Outcome; FIELDS.len()] {
     let payment = parsed.payment.value.unwrap_or(PaymentMethod::Unknown);
     let items = &parsed.line_items;
     let sum: Decimal = items.iter().filter_map(|item| item.amount).sum();
+    // The fixtures have no merchant rules, so every receipt lacks a category; a user's rules
+    // give it, so the category's reasons do not count.
+    let review = parsed.review_reasons.iter().any(|reason| {
+        reason.is_blocking()
+            && !matches!(
+                reason,
+                ReviewReason::NoCategory | ReviewReason::CategorySuggested
+            )
+    });
     [
-        Outcome::of(merchant_right, || shown(merchant)),
+        Outcome::of(merchant_right, review, || shown(merchant)),
         Outcome::of(
             expected.date.map(|date| date.date()) == date.map(|date| date.date()),
+            review,
             || shown(date.map(|date| date.date())),
         ),
         Outcome::of(
             expected.date.map(hour_minute) == date.map(hour_minute),
+            review,
             || shown(date.map(|date| date.time().strftime("%H:%M"))),
         ),
-        Outcome::of(expected.total == total, || shown(total)),
-        Outcome::of(expected.payment == payment, || {
+        Outcome::of(expected.total == total, review, || shown(total)),
+        Outcome::of(expected.payment == payment, review, || {
             serde_json::to_value(payment)
                 .ok()
                 .and_then(|value| value.as_str().map(str::to_owned))
@@ -272,6 +383,7 @@ fn check(expected: &Fields, parsed: &ParsedReceipt) -> [Outcome; FIELDS.len()] {
                 && expected
                     .total
                     .is_some_and(|total| (sum - total).abs() <= ITEM_SUM_TOLERANCE),
+            review,
             || format!("{} = {sum}", items.len()),
         ),
     ]

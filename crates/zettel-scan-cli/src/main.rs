@@ -12,10 +12,12 @@ use image::{DynamicImage, ImageDecoder, ImageReader};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use zettel_scan_core::{
     config::Config,
-    llm::{Hints, receipt_text},
+    extract,
+    llm::{Hints, LlmAnswer, receipt_text},
     locale::LocaleSet,
     ocr::OcrResult,
     pipeline,
+    qr::ReceiptQrParser,
     receipt::{ParsedReceipt, ReceiptInput},
     rows,
 };
@@ -210,6 +212,32 @@ impl Parsing {
         Ok(pipeline::parse(input, &config, &locales(&config)?, today))
     }
 
+    fn extract(&self, input: &ReceiptInput, answer: &LlmAnswer) -> anyhow::Result<ParsedReceipt> {
+        let config = self.config()?;
+        let locales = locales(&config)?;
+        let parsers: Vec<&dyn ReceiptQrParser> = locales
+            .iter()
+            .filter_map(|locale| {
+                locale
+                    .qr_parser()
+                    .map(|parser| parser as &dyn ReceiptQrParser)
+            })
+            .collect();
+        Ok(extract::extract(
+            input,
+            answer,
+            &config,
+            &parsers,
+            locales.first().pack().currency(),
+            self.today(),
+        ))
+    }
+
+    fn today(&self) -> Date {
+        self.today
+            .unwrap_or_else(|| TimeZone::UTC.to_datetime(Timestamp::now()).date())
+    }
+
     /// The configured LLM with `args` over it, and the hints for it; `None` if no model is set.
     fn llm(&self, args: &llm::LlmArgs) -> anyhow::Result<Option<(llm::Llm, Hints)>> {
         let config = self.config()?;
@@ -251,9 +279,9 @@ fn main() -> anyhow::Result<()> {
             image,
             models,
             parsing,
-            llm,
+            llm: args,
         } => {
-            let llm = parsing.llm(&llm)?;
+            let llm = parsing.llm(&args)?;
             let reader = models.load()?;
             let image = open_image(&image)?;
             let start = Instant::now();
@@ -265,7 +293,14 @@ fn main() -> anyhow::Result<()> {
                 captured_at: None,
             };
             match llm {
-                Some((llm, hints)) => report(&input, Some(ocr_time), &llm, &hints, &parsing),
+                Some((llm, hints)) => report(
+                    &input,
+                    Some(ocr_time),
+                    &llm,
+                    &hints,
+                    &parsing,
+                    args.record.as_deref(),
+                ),
                 None => print_json(&parsing.parse(&input)?),
             }
         }
@@ -273,9 +308,9 @@ fn main() -> anyhow::Result<()> {
             path,
             qr_payloads,
             parsing,
-            llm,
+            llm: args,
         } => {
-            let Some((llm, hints)) = parsing.llm(&llm)? else {
+            let Some((llm, hints)) = parsing.llm(&args)? else {
                 bail!("no LLM: pass --llm-model or configure [llm]");
             };
             let input = ReceiptInput {
@@ -283,7 +318,7 @@ fn main() -> anyhow::Result<()> {
                 qr_payloads,
                 captured_at: None,
             };
-            report(&input, None, &llm, &hints, &parsing)
+            report(&input, None, &llm, &hints, &parsing, args.record.as_deref())
         }
         Command::LlmCheck { parsing, llm } => {
             let Some((llm, hints)) = parsing.llm(&llm)? else {
@@ -296,13 +331,15 @@ fn main() -> anyhow::Result<()> {
 }
 
 /// Prints each step of reading `input`: its OCR rows (with how long OCR took, if given), its QR
-/// codes, the answer of `llm` and the rules' result.
+/// codes, the answer of `llm` (written to `record` if given), the receipt extracted from it and
+/// the rules' result.
 fn report(
     input: &ReceiptInput,
     ocr_time: Option<Duration>,
     llm: &llm::Llm,
     hints: &Hints,
     parsing: &Parsing,
+    record: Option<&Path>,
 ) -> anyhow::Result<()> {
     match ocr_time {
         Some(time) => println!("== OCR ({}, {:.1} s)", input.ocr.engine, time.as_secs_f32()),
@@ -326,6 +363,12 @@ fn report(
     }
     println!("== LLM ({}, {})", llm.config.model, reading.fields.cost());
     print_json(&reading.fields.answer)?;
+    if let Some(path) = record {
+        let json = serde_json::to_string_pretty(&reading.fields.answer)?;
+        fs::write(path, json + "\n").with_context(|| format!("writing {}", path.display()))?;
+    }
+    println!("== Extracted");
+    print_json(&parsing.extract(input, &reading.fields.answer)?)?;
     println!("== Rules");
     print_json(&parsing.parse(input)?)
 }

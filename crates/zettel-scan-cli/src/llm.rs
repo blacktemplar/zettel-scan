@@ -41,6 +41,10 @@ pub(crate) struct LlmArgs {
     /// Which hints the model gets about the receipt's country.
     #[arg(long = "llm-country", value_enum, default_value_t = Country::Config)]
     country: Country,
+    /// Writes the LLM's answer (JSON) to this file, e.g.
+    /// `fixtures/private/llm/<name>.<model>.json` for `eval`.
+    #[arg(long = "llm-record")]
+    pub(crate) record: Option<std::path::PathBuf>,
     /// How long to wait for an answer, in seconds.
     #[arg(long = "llm-timeout", default_value_t = 600)]
     timeout: u64,

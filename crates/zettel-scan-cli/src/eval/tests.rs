@@ -81,6 +81,11 @@ impl ParsedBuilder {
         self
     }
 
+    fn review(mut self, reason: ReviewReason) -> Self {
+        self.0.review_reasons.push(reason);
+        self
+    }
+
     fn items(mut self, amounts: &[&str]) -> Self {
         self.0.line_items = amounts
             .iter()
@@ -99,8 +104,9 @@ fn outcome(expected: ExpectedBuilder, parsed: ParsedBuilder, field: &str) -> Out
     check(&expected.0, &parsed.0)[index].clone()
 }
 
+/// A wrong value of a receipt that is booked (needs no review).
 fn wrong(got: &str) -> Outcome {
-    Outcome::Wrong(got.to_owned())
+    Outcome::Booked(got.to_owned())
 }
 
 #[test]
@@ -191,4 +197,39 @@ fn the_items_are_right_if_they_add_up_to_the_expected_total() {
     assert_eq!(items(&["4.00", "4.96"]), Outcome::Right);
     assert_eq!(items(&["4.00", "4.00"]), wrong("2 = 8.00"));
     assert_eq!(items(&[]), wrong("0 = 0"));
+}
+
+#[test]
+fn a_wrong_value_of_a_receipt_to_review_is_caught() {
+    assert_eq!(
+        outcome(
+            ExpectedBuilder::new(),
+            ParsedBuilder::new()
+                .total("4.36")
+                .review(ReviewReason::TotalNotPrinted),
+            "total"
+        ),
+        Outcome::Caught("4.36".to_owned())
+    );
+}
+
+#[test]
+fn shows_a_caught_value_with_a_question_mark_and_a_booked_one_with_a_cross() {
+    assert_eq!(Outcome::Caught("4.36".to_owned()).cell(), "? 4.36");
+    assert_eq!(wrong("4.36").cell(), "✗ 4.36");
+    assert_eq!(Outcome::Right.cell(), "ok");
+}
+
+#[test]
+fn a_missing_category_alone_catches_nothing() {
+    assert_eq!(
+        outcome(
+            ExpectedBuilder::new(),
+            ParsedBuilder::new()
+                .total("4.36")
+                .review(ReviewReason::NoCategory),
+            "total"
+        ),
+        wrong("4.36")
+    );
 }

@@ -50,8 +50,9 @@ pub(crate) struct LlmArgs {
     /// `fixtures/private/llm/<name>.<model>.json` for `eval`.
     #[arg(long = "llm-record")]
     pub(crate) record: Option<std::path::PathBuf>,
-    /// Sends the receipt's photo too (cut to the paper, upright, JPEG), scaled down to at most
-    /// this many megapixels, e.g. 1; `scan` only, and the model must read images.
+    /// The receipt's photo is sent too (`scan` only: cut to the paper, upright, JPEG), scaled
+    /// down to at most this many megapixels; 0: no photo. Default: the configuration's, else 1.
+    /// The model must read images.
     #[arg(long = "llm-image", value_name = "MEGAPIXELS")]
     pub(crate) image_megapixels: Option<f32>,
     /// How long to wait for the answer to start, and then for each piece of it, in seconds.
@@ -130,6 +131,7 @@ impl LlmArgs {
                 max_input_chars: None,
                 prompt: None,
                 items: false,
+                image_megapixels: llm::DEFAULT_IMAGE_MEGAPIXELS,
             },
             (None, None) => return Ok(None),
         };
@@ -144,6 +146,9 @@ impl LlmArgs {
         }
         if let Some(effort) = &self.reasoning_effort {
             config.reasoning_effort = Some(effort.clone());
+        }
+        if let Some(megapixels) = self.image_megapixels {
+            config.image_megapixels = megapixels;
         }
         if self.items {
             config.items = true;

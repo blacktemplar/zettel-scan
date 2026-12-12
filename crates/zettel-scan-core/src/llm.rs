@@ -63,6 +63,18 @@ pub struct LlmConfig {
     /// summarizes what was bought in a few words.
     #[serde(default)]
     pub items: bool,
+    /// The receipt's photo (cut to the paper, upright) is sent with its text, scaled down to at
+    /// most this many megapixels; 0: no photo. Default [`DEFAULT_IMAGE_MEGAPIXELS`]. The model
+    /// must read images.
+    #[serde(default = "default_image_megapixels")]
+    pub image_megapixels: f32,
+}
+
+/// The default of [`LlmConfig::image_megapixels`]: enough to read a receipt's print.
+pub const DEFAULT_IMAGE_MEGAPIXELS: f32 = 1.0;
+
+fn default_image_megapixels() -> f32 {
+    DEFAULT_IMAGE_MEGAPIXELS
 }
 
 /// How the shape of the answer is enforced. The answer's schema is in the prompt in every mode.

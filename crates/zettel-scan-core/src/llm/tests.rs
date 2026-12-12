@@ -12,6 +12,7 @@ fn config() -> LlmConfig {
         max_input_chars: None,
         prompt: None,
         items: false,
+        image_megapixels: DEFAULT_IMAGE_MEGAPIXELS,
     }
 }
 

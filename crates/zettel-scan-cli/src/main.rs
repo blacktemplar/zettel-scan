@@ -241,9 +241,9 @@ fn main() -> anyhow::Result<()> {
                 qr_payloads: zettel_scan_qr::decode_image(&image),
                 captured_at: None,
             };
-            let image_url = args
-                .image_megapixels
-                .map(|megapixels| llm::image_url(&receipt, megapixels))
+            let megapixels = llm.config.image_megapixels;
+            let image_url = (megapixels > 0.0)
+                .then(|| llm::image_url(&receipt, megapixels))
                 .transpose()?;
             report(
                 &input,
@@ -266,7 +266,11 @@ fn main() -> anyhow::Result<()> {
                 qr_payloads,
                 captured_at: None,
             };
-            if args.image_megapixels.is_some() {
+            // The photo is not at hand: the text only.
+            if args
+                .image_megapixels
+                .is_some_and(|megapixels| megapixels > 0.0)
+            {
                 bail!("--llm-image needs the photo: use scan");
             }
             report(&input, None, &llm, None, &parsing, args.record.as_deref())

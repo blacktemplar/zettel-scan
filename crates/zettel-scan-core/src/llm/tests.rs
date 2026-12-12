@@ -8,7 +8,7 @@ fn config() -> LlmConfig {
         model: "model".to_owned(),
         output: OutputMode::default(),
         temperature: None,
-        reasoning_effort: None,
+        reasoning_effort: String::new(),
         max_input_chars: None,
         prompt: None,
         items: false,
@@ -166,11 +166,19 @@ fn names_no_categories_without() {
 }
 
 #[test]
+fn turns_thinking_off_unless_configured() {
+    let config: LlmConfig =
+        serde_json::from_value(serde_json::json!({ "base_url": "u", "model": "m" })).unwrap();
+
+    assert_eq!(config.reasoning_effort, "none");
+}
+
+#[test]
 fn sends_temperature_and_reasoning_effort_only_if_configured() {
     let unset = request(&config(), None, "", &[]);
     let config = LlmConfig {
         temperature: Some(0.0),
-        reasoning_effort: Some("none".to_owned()),
+        reasoning_effort: "none".to_owned(),
         ..config()
     };
 

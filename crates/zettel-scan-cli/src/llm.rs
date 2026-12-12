@@ -36,8 +36,8 @@ pub(crate) struct LlmArgs {
     /// How the answer's JSON is enforced.
     #[arg(long = "llm-output", value_enum)]
     output: Option<Output>,
-    /// Sent as `reasoning_effort` (`none`, the default without a configuration, turns a thinking
-    /// model's thinking off).
+    /// Sent as `reasoning_effort`; default the configuration's, else `none` (a thinking model's
+    /// thinking off); empty: not sent.
     #[arg(long = "llm-reasoning")]
     reasoning_effort: Option<String>,
     /// Sent as `temperature`; default: the model's (Qwen repeats itself endlessly at 0).
@@ -121,13 +121,12 @@ impl LlmArgs {
     pub(crate) fn llm(&self, configured: Option<LlmConfig>) -> anyhow::Result<Option<Llm>> {
         let mut config = match (configured, &self.model) {
             (Some(config), _) => config,
-            // Without a configuration: without thinking (docs/decisions.md).
             (None, Some(model)) => LlmConfig {
                 base_url: "http://localhost:11434/v1".to_owned(),
                 model: model.clone(),
                 output: OutputMode::default(),
                 temperature: None,
-                reasoning_effort: Some("none".to_owned()),
+                reasoning_effort: llm::DEFAULT_REASONING_EFFORT.to_owned(),
                 max_input_chars: None,
                 prompt: None,
                 items: false,
@@ -145,7 +144,7 @@ impl LlmArgs {
             config.output = output.into();
         }
         if let Some(effort) = &self.reasoning_effort {
-            config.reasoning_effort = Some(effort.clone());
+            config.reasoning_effort.clone_from(effort);
         }
         if let Some(megapixels) = self.image_megapixels {
             config.image_megapixels = megapixels;

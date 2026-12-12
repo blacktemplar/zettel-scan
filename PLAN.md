@@ -251,7 +251,7 @@ pub struct LlmConfig {
     pub model: String,                // sent as `model`; ignored by single-model servers
     pub output: OutputMode,           // how the answer's JSON shape is enforced
     pub temperature: Option<Decimal>, // None: the model's default (Qwen repeats itself at 0)
-    pub reasoning_effort: Option<String>, // "none": no thinking (minutes per receipt on a CPU)
+    pub reasoning_effort: String,     // default "none": no thinking (minutes per receipt on a CPU)
     pub image_megapixels: f32,        // the photo sent with the text, scaled down; 0: none; default 1
     pub max_input_chars: Option<u32>, // OCR rows beyond this are cut (small context windows)
     pub timeout_secs: u32,            // for the reply to start, then for each streamed piece

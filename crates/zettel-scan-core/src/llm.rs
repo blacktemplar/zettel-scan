@@ -287,6 +287,9 @@ pub struct ItemAnswer {
     pub amount: Option<String>,
 }
 
+/// Of a cut-off reply, so many characters are shown.
+const SHOWN_CUT_OFF_CHARS: usize = 500;
+
 /// Why no answer could be read from a response.
 #[derive(Debug)]
 pub enum AnswerError {
@@ -302,7 +305,10 @@ pub enum AnswerError {
     /// The server reported an error in the stream.
     Server(String),
     /// The server stopped the reply at its token limit, before the answer was complete.
-    CutOff,
+    CutOff {
+        /// The message so far (empty if the model was still thinking).
+        reply: String,
+    },
     NoMessage,
     /// The reply holds no JSON object of the answer's shape.
     Invalid {
@@ -322,11 +328,18 @@ impl fmt::Display for AnswerError {
                 write!(f, "the response is no streamed chat completion: {line}")
             }
             AnswerError::Server(error) => write!(f, "the server reported an error: {error}"),
-            AnswerError::CutOff => write!(
+            AnswerError::CutOff { reply } if reply.trim().is_empty() => write!(
                 f,
-                "the server stopped the reply at its token limit (Ollama: raise its context \
-                 length, OLLAMA_CONTEXT_LENGTH)"
+                "the server stopped the reply at its token limit while the model was thinking \
+                 (Ollama: raise its context length, OLLAMA_CONTEXT_LENGTH)"
             ),
+            AnswerError::CutOff { reply } => {
+                let start: String = reply.chars().take(SHOWN_CUT_OFF_CHARS).collect();
+                write!(
+                    f,
+                    "the server stopped the reply at its token limit; it starts: {start}"
+                )
+            }
             AnswerError::NoMessage => write!(f, "the response has no message"),
             AnswerError::Invalid { reply, error } => {
                 write!(f, "the reply is no answer of the schema ({error}): {reply}")
@@ -455,7 +468,9 @@ impl ReplyStream {
     /// [`AnswerError::NoMessage`] if there is no message.
     pub fn finish(self) -> Result<Reply, AnswerError> {
         if self.finish_reason.as_deref() == Some("length") {
-            return Err(AnswerError::CutOff);
+            return Err(AnswerError::CutOff {
+                reply: self.reply.content,
+            });
         }
         if self.reply.content.trim().is_empty() {
             return Err(AnswerError::NoMessage);

@@ -392,7 +392,10 @@ fn reads_no_token_counts_of_a_stream_without() {
 fn reports_a_reply_cut_off_at_the_token_limit() {
     let error = read(&events(&["{\"total\": "], "length")).unwrap_err();
 
-    assert!(matches!(error, AnswerError::CutOff), "{error:?}");
+    assert!(
+        matches!(&error, AnswerError::CutOff { reply } if reply == "{\"total\": "),
+        "{error:?}"
+    );
 }
 
 #[test]

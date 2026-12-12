@@ -116,6 +116,9 @@ struct Printed {
     /// Every pair of numbers that may be a date's day and month (or month and day), as printed:
     /// `29.06.`, `12/09/20`, `2026-06-29`.
     day_months: Vec<(i8, i8)>,
+    /// The numbers (runs of digits) of each line, for dates whose month is a word: `29. Nov.
+    /// 2025`, `Nov 29, 2025`.
+    line_numbers: Vec<Vec<u32>>,
 }
 
 /// An amount anywhere in a text. `[0-9]`, not `\d`, which also matches non-ASCII digits.
@@ -143,7 +146,13 @@ impl Printed {
         let text = rows.iter().map(Row::text).collect::<Vec<_>>().join("\n");
         let mut amounts = Vec::new();
         let mut day_months = Vec::new();
+        let mut line_numbers = Vec::new();
         for line in text.lines() {
+            line_numbers.push(
+                line.split(|c: char| !c.is_ascii_digit())
+                    .filter_map(|run| run.parse().ok())
+                    .collect(),
+            );
             // Overlapping matches (`1,00 2,00`) share the space between them, so each line is
             // searched from every match's end minus one.
             let mut start = 0;
@@ -186,6 +195,7 @@ impl Printed {
             text,
             amounts,
             day_months,
+            line_numbers,
         }
     }
 
@@ -193,12 +203,24 @@ impl Printed {
         self.amounts.contains(&amount)
     }
 
-    /// Whether `date`'s day and month are printed together, in either order.
+    /// Whether `date` is printed: its day and month as numbers together, in either order, or
+    /// its day and four-digit year on one line, whatever its month looks like (a word in any
+    /// language). A two-digit year alone would match too much (`4,25`).
     fn has_date(&self, date: Date) -> bool {
         let (day, month) = (date.day(), date.month());
-        self.day_months
+        let numeric = self
+            .day_months
             .iter()
-            .any(|&pair| pair == (day, month) || pair == (month, day))
+            .any(|&pair| pair == (day, month) || pair == (month, day));
+        let (day, year) = (
+            u32::from(day.unsigned_abs()),
+            u32::from(date.year().unsigned_abs()),
+        );
+        numeric
+            || self
+                .line_numbers
+                .iter()
+                .any(|numbers| numbers.contains(&day) && numbers.contains(&year))
     }
 }
 
@@ -315,7 +337,12 @@ fn total(
         return Field::new(qr.total, FieldSource::QrCode, 1.0);
     }
     let given = answer.amount_given.as_deref().and_then(amount);
-    let change = answer.change.as_deref().and_then(amount);
+    // Some receipts print the change negative (`ZURÜCK -15,01`), and models copy the sign.
+    let change = answer
+        .change
+        .as_deref()
+        .and_then(amount)
+        .map(|change| change.abs());
     let paid = given.map(|given| given - change.unwrap_or_default());
     match (llm_total, paid) {
         (Some(total), paid) => {

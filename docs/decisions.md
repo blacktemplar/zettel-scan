@@ -668,3 +668,18 @@ only, on the four receipts it got wrong without thinking:
   far beyond Ollama's default. Its errors would be caught too (an empty total goes to review).
 - So thinking stays off; the photo is the cheaper way to more right answers. It may be worth
   another look on a GPU, where thousands of tokens take seconds.
+
+## 2026-12-12: False alarms of the checks (VERIFY)
+
+`eval` now counts false alarms: receipts with every field (but the items) right that a check
+sends to review all the same. With the photo, 9b had 3 of 17: the ÖBB ticket's date printed as
+`29. Nov. 2025` (the check knew numeric dates only), and two receipts whose change the model
+copied with its printed minus (`-15,01`), so handed over less change was not the total.
+
+- **A date is printed** also if its day and four-digit year are on one line, whatever the month
+  looks like (`29. Nov. 2025`, `Nov 29, 2025`, `29 novembre 2025`): no month words of any
+  language. A two-digit year alone would match too much (`4,25`).
+- **The change counts without its sign.**
+- Now no false alarm with the photo (0 of 15), none for 9b text only (0 of 13); 4b keeps one
+  where OCR read `50,00` as `500` and it copied that: the receipt's numbers do not add up, so
+  review is right.

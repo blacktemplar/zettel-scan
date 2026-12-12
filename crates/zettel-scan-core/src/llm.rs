@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    http::{HttpRequest, HttpResponse, Method},
+    http::{HttpRequest, Method},
     locale::{LocaleSet, PaymentWords},
     rows::Row,
 };
@@ -221,14 +221,10 @@ fn country_messages(config: &LlmConfig, text: &str, categories: &[String]) -> Ve
     ]
 }
 
-/// The reply of a [`country_request`]'s response.
-///
-/// # Errors
-///
-/// As [`answer`], except that any reply is taken.
-pub fn country_reply(response: &HttpResponse) -> Result<String, AnswerError> {
-    let reply = reply(response)?;
-    Ok(after_thinking(&reply).trim().to_owned())
+/// The message `reply` to a [`country_request`] without any thinking, for
+/// [`request_after_country`].
+pub fn country_reply(reply: &str) -> String {
+    after_thinking(reply).trim().to_owned()
 }
 
 /// The country code in the `reply` to a [`country_request`], in lowercase (as locale pack codes
@@ -263,6 +259,8 @@ fn chat(
     let mut body = Map::new();
     body.insert("model".to_owned(), json!(config.model));
     body.insert("messages".to_owned(), messages);
+    body.insert("stream".to_owned(), json!(true));
+    body.insert("stream_options".to_owned(), json!({"include_usage": true}));
     if let Some(temperature) = config.temperature {
         body.insert("temperature".to_owned(), json!(temperature));
     }
@@ -466,7 +464,14 @@ pub enum AnswerError {
         status: u16,
         body: String,
     },
-    NotChatCompletion(serde_json::Error),
+    /// A line of the response is no event of a streamed chat completion.
+    NotChatCompletion {
+        line: String,
+    },
+    /// The server reported an error in the stream.
+    Server(String),
+    /// The server stopped the reply at its token limit, before the answer was complete.
+    CutOff,
     NoMessage,
     /// The reply holds no JSON object of the answer's shape.
     Invalid {
@@ -482,9 +487,15 @@ impl fmt::Display for AnswerError {
             AnswerError::Status { status, body } => {
                 write!(f, "the server answered {status}: {body}")
             }
-            AnswerError::NotChatCompletion(error) => {
-                write!(f, "the response is no chat completion: {error}")
+            AnswerError::NotChatCompletion { line } => {
+                write!(f, "the response is no streamed chat completion: {line}")
             }
+            AnswerError::Server(error) => write!(f, "the server reported an error: {error}"),
+            AnswerError::CutOff => write!(
+                f,
+                "the server stopped the reply at its token limit (Ollama: raise its context \
+                 length, OLLAMA_CONTEXT_LENGTH)"
+            ),
             AnswerError::NoMessage => write!(f, "the response has no message"),
             AnswerError::Invalid { reply, error } => {
                 write!(f, "the reply is no answer of the schema ({error}): {reply}")
@@ -496,17 +507,10 @@ impl fmt::Display for AnswerError {
 impl std::error::Error for AnswerError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            AnswerError::NotChatCompletion(error) | AnswerError::Invalid { error, .. } => {
-                Some(error)
-            }
+            AnswerError::Invalid { error, .. } => Some(error),
             _ => None,
         }
     }
-}
-
-#[derive(Deserialize)]
-struct Completion {
-    choices: Vec<Choice>,
 }
 
 /// How many tokens a request took, as the server counted them.
@@ -521,9 +525,141 @@ pub struct Usage {
     pub completion_tokens: u32,
 }
 
+/// A chat completion's reply, as [`ReplyStream`] read it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reply {
+    /// The message (without the thinking, if the server sends that apart).
+    pub content: String,
+    /// The token counts, if the server sent them.
+    pub usage: Option<Usage>,
+}
+
+/// How far a [`ReplyStream`] got: the chunks of thinking and of the message read so far (on
+/// most servers a chunk is a token).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub thinking: u32,
+    pub message: u32,
+}
+
+/// Reads the streamed response to a chat completion request (as all requests here are), one
+/// line of its server-sent events at a time; [`ReplyStream::finish`] gives the reply.
+#[derive(Debug, Default)]
+pub struct ReplyStream {
+    reply: Reply,
+    progress: Progress,
+    finish_reason: Option<String>,
+}
+
+impl ReplyStream {
+    /// Reads `line`, without its line break. Blank lines and other fields than `data` are
+    /// skipped.
+    ///
+    /// # Errors
+    ///
+    /// If `line` is no line of server-sent events or its data no chunk of a chat completion,
+    /// or the server reports an error in it.
+    pub fn read_line(&mut self, line: &str) -> Result<(), AnswerError> {
+        let not_chat_completion = || AnswerError::NotChatCompletion {
+            line: line.to_owned(),
+        };
+        let Some(data) = line.strip_prefix("data:") else {
+            let field = line.split_once(':').map(|(field, _)| field);
+            return match field {
+                _ if line.trim().is_empty() => Ok(()),
+                Some("" | "event" | "id" | "retry") => Ok(()),
+                _ => Err(not_chat_completion()),
+            };
+        };
+        let data = data.trim();
+        if data == "[DONE]" {
+            return Ok(());
+        }
+        let chunk: Chunk = serde_json::from_str(data).map_err(|_| not_chat_completion())?;
+        if let Some(error) = chunk.error {
+            return Err(AnswerError::Server(match error {
+                Value::String(message) => message,
+                other => other.to_string(),
+            }));
+        }
+        if let Some(choice) = chunk.choices.into_iter().next() {
+            if let Some(content) = choice.delta.content.filter(|content| !content.is_empty()) {
+                self.reply.content.push_str(&content);
+                self.progress.message += 1;
+            }
+            if choice
+                .delta
+                .reasoning
+                .or(choice.delta.reasoning_content)
+                .is_some_and(|reasoning| !reasoning.is_empty())
+            {
+                self.progress.thinking += 1;
+            }
+            if choice.finish_reason.is_some() {
+                self.finish_reason = choice.finish_reason;
+            }
+        }
+        if let Some(usage) = chunk.usage {
+            self.reply.usage = Some(Usage {
+                prompt_tokens: usage.prompt_tokens,
+                cached_tokens: usage
+                    .prompt_tokens_details
+                    .and_then(|details| details.cached_tokens),
+                completion_tokens: usage.completion_tokens,
+            });
+        }
+        Ok(())
+    }
+
+    /// The chunks read so far.
+    pub fn progress(&self) -> Progress {
+        self.progress
+    }
+
+    /// The reply read.
+    ///
+    /// # Errors
+    ///
+    /// [`AnswerError::CutOff`] if the server stopped the reply at its token limit,
+    /// [`AnswerError::NoMessage`] if there is no message.
+    pub fn finish(self) -> Result<Reply, AnswerError> {
+        if self.finish_reason.as_deref() == Some("length") {
+            return Err(AnswerError::CutOff);
+        }
+        if self.reply.content.trim().is_empty() {
+            return Err(AnswerError::NoMessage);
+        }
+        Ok(self.reply)
+    }
+}
+
 #[derive(Deserialize)]
-struct UsageOnly {
-    usage: RawUsage,
+struct Chunk {
+    #[serde(default)]
+    choices: Vec<ChunkChoice>,
+    #[serde(default)]
+    usage: Option<RawUsage>,
+    #[serde(default)]
+    error: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct ChunkChoice {
+    #[serde(default)]
+    delta: Delta,
+    #[serde(default)]
+    finish_reason: Option<String>,
+}
+
+// The thinking is `reasoning` on Ollama, `reasoning_content` on llama.cpp's server and vLLM.
+#[derive(Default, Deserialize)]
+struct Delta {
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    reasoning: Option<String>,
+    #[serde(default)]
+    reasoning_content: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -540,59 +676,18 @@ struct PromptTokensDetails {
     cached_tokens: Option<u32>,
 }
 
-/// The token counts of `response`, if it is a chat completion that has them.
-pub fn usage(response: &HttpResponse) -> Option<Usage> {
-    let raw = serde_json::from_slice::<UsageOnly>(&response.body)
-        .ok()?
-        .usage;
-    Some(Usage {
-        prompt_tokens: raw.prompt_tokens,
-        cached_tokens: raw
-            .prompt_tokens_details
-            .and_then(|details| details.cached_tokens),
-        completion_tokens: raw.completion_tokens,
-    })
-}
-
-#[derive(Deserialize)]
-struct Choice {
-    message: Message,
-}
-
-#[derive(Deserialize)]
-struct Message {
-    #[serde(default)]
-    content: Option<String>,
-}
-
-/// The answer in `response` to a [`request`]. Unknown fields of the answer are ignored; the
-/// JSON object is taken from the reply's text (after any `</think>`, inside any code fence).
+/// The answer in the message `reply` to a [`request`]. Unknown fields of the answer are
+/// ignored; the JSON object is taken from the reply's text (after any `</think>`, inside any
+/// code fence).
 ///
 /// # Errors
 ///
-/// If the status is not 2xx, the response is no chat completion or has no message, or the
-/// reply holds no JSON object of the answer's shape.
-pub fn answer(response: &HttpResponse) -> Result<LlmAnswer, AnswerError> {
-    let reply = reply(response)?;
-    serde_json::from_str(json_object(&reply)).map_err(|error| AnswerError::Invalid { reply, error })
-}
-
-/// The message of the chat completion `response`.
-fn reply(response: &HttpResponse) -> Result<String, AnswerError> {
-    if !(200..300).contains(&response.status) {
-        return Err(AnswerError::Status {
-            status: response.status,
-            body: String::from_utf8_lossy(&response.body).into_owned(),
-        });
-    }
-    let completion: Completion =
-        serde_json::from_slice(&response.body).map_err(AnswerError::NotChatCompletion)?;
-    completion
-        .choices
-        .into_iter()
-        .next()
-        .and_then(|choice| choice.message.content)
-        .ok_or(AnswerError::NoMessage)
+/// [`AnswerError::Invalid`] if the reply holds no JSON object of the answer's shape.
+pub fn answer(reply: &str) -> Result<LlmAnswer, AnswerError> {
+    serde_json::from_str(json_object(reply)).map_err(|error| AnswerError::Invalid {
+        reply: reply.to_owned(),
+        error,
+    })
 }
 
 /// `reply` after any `</think>`.

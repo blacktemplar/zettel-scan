@@ -254,7 +254,7 @@ pub struct LlmConfig {
     pub output: OutputMode,           // how the answer's JSON shape is enforced
     pub temperature: Option<Decimal>, // None: the server's default; 0 recommended
     pub max_input_chars: Option<u32>, // OCR rows beyond this are cut (small context windows)
-    pub timeout_secs: u32,            // CPU inference is slow; default 300
+    pub timeout_secs: u32,            // for the reply to start, then for each streamed piece
     pub prompt: Option<String>,       // overrides the built-in instruction (per model tuning)
     pub hosted: bool,                 // the user confirmed that receipt text leaves the server
 }
@@ -440,8 +440,9 @@ combines the QR codes, the LLM's answer and the user's rules (`FieldSource::Llm`
   `llm --record`) through `extract`, per field: **right**, **wrong but sent to review**, or
   **wrong and booked**; the last must stay at zero. Unit tests use answers built in code; no test
   calls an LLM.
-- **Streaming** (`stream: true`): a thinking model sends nothing for minutes, which proxies
-  cut off; streamed, the connection carries data all along.
+- **Streaming** (`stream: true`, done): a thinking model sends nothing for minutes, which
+  proxies cut off; streamed, the connection carries data all along, and the UI can show how far
+  the model got. A reply the server cut off at its token limit is an error of its own.
 
 **6c — Remove the rules:** once `extract` with 9b is at least as good as the rules (no wrong
 and booked fields): delete the rule extraction (total selection, items, payment keywords,

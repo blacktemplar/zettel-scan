@@ -28,6 +28,10 @@ dev container, Ollama on the host is `http://host.docker.internal:11434/v1`
 
 - **`--llm-reasoning none`** turns off the thinking of models that think before answering (Qwen
   3.x): on a CPU, thinking takes minutes and thousands of tokens per receipt.
+- **Streaming:** every request asks for a streamed reply, so that the connection carries data
+  while a model thinks (proxies cut off a silent one); on a terminal the CLI shows the tokens of
+  thinking and of the answer so far. `--llm-timeout` (default 600 s) is how long it waits for
+  the reply to start, and then for each piece of it.
 - **`--llm-country`**: which country hints the model gets: `config` (default: the configured
   locale packs'), `none`, `ask` (the model names the country first, in the same conversation)
   or `ask-separately`; measured without effect (`docs/decisions.md`), so `none` is the plan.

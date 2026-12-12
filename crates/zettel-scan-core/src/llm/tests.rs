@@ -29,16 +29,6 @@ fn message(request: &HttpRequest, index: usize) -> &str {
         .unwrap()
 }
 
-/// The chat completion response whose message is `content`.
-fn completion(content: &str) -> HttpResponse {
-    HttpResponse {
-        status: 200,
-        body: json!({"choices": [{"message": {"role": "assistant", "content": content}}]})
-            .to_string()
-            .into_bytes(),
-    }
-}
-
 #[test]
 fn posts_to_the_chat_completions_of_the_base_url() {
     let config = LlmConfig {
@@ -286,9 +276,9 @@ fn hints_of_the_locales_without_repeats() {
 
 #[test]
 fn reads_the_answer_of_a_completion() {
-    let response = completion(r#"{"merchant": "BILLA", "total": "12,34", "payment": "cash"}"#);
+    let reply = r#"{"merchant": "BILLA", "total": "12,34", "payment": "cash"}"#;
 
-    let answer = answer(&response).unwrap();
+    let answer = answer(reply).unwrap();
 
     assert_eq!(
         answer,
@@ -303,9 +293,9 @@ fn reads_the_answer_of_a_completion() {
 
 #[test]
 fn reads_items() {
-    let response = completion(r#"{"items": [{"name": "Milch", "amount": "1,49"}]}"#);
+    let reply = r#"{"items": [{"name": "Milch", "amount": "1,49"}]}"#;
 
-    let answer = answer(&response).unwrap();
+    let answer = answer(reply).unwrap();
 
     assert_eq!(
         answer.items,
@@ -318,28 +308,24 @@ fn reads_items() {
 
 #[test]
 fn ignores_unknown_fields_of_the_answer() {
-    let response = completion(r#"{"merchant": "BILLA", "address": "Wien"}"#);
+    let reply = r#"{"merchant": "BILLA", "address": "Wien"}"#;
 
-    assert_eq!(
-        answer(&response).unwrap().merchant.as_deref(),
-        Some("BILLA")
-    );
+    assert_eq!(answer(reply).unwrap().merchant.as_deref(), Some("BILLA"));
 }
 
 #[test]
 fn takes_the_json_out_of_a_code_fence_after_thinking() {
-    let response = completion(
-        "<think>The total is {12,34}.</think>\nHere it is:\n```json\n{\"total\": \"12,34\"}\n```",
-    );
+    let reply =
+        "<think>The total is {12,34}.</think>\nHere it is:\n```json\n{\"total\": \"12,34\"}\n```";
 
-    assert_eq!(answer(&response).unwrap().total.as_deref(), Some("12,34"));
+    assert_eq!(answer(reply).unwrap().total.as_deref(), Some("12,34"));
 }
 
 #[test]
 fn reports_a_reply_without_an_answer_with_the_reply() {
     let reply = "I cannot read this receipt.";
 
-    let error = answer(&completion(reply)).unwrap_err();
+    let error = answer(reply).unwrap_err();
 
     assert!(
         matches!(&error, AnswerError::Invalid { reply: got, .. } if got == reply),
@@ -348,74 +334,8 @@ fn reports_a_reply_without_an_answer_with_the_reply() {
 }
 
 #[test]
-fn reports_an_error_status_with_the_body() {
-    let response = HttpResponse {
-        status: 404,
-        body: b"model not found".to_vec(),
-    };
-
-    let error = answer(&response).unwrap_err();
-
-    assert!(
-        matches!(&error, AnswerError::Status { status: 404, body } if body == "model not found"),
-        "{error:?}"
-    );
-}
-
-#[test]
-fn reports_a_response_without_a_message() {
-    let response = HttpResponse {
-        status: 200,
-        body: br#"{"choices": []}"#.to_vec(),
-    };
-
-    assert!(matches!(answer(&response), Err(AnswerError::NoMessage)));
-}
-
-#[test]
-fn reports_a_response_that_is_no_completion() {
-    let response = HttpResponse {
-        status: 200,
-        body: b"<html>proxy error</html>".to_vec(),
-    };
-
-    assert!(matches!(
-        answer(&response),
-        Err(AnswerError::NotChatCompletion(_))
-    ));
-}
-
-#[test]
 fn readable_format_of_a_strtime_format() {
     assert_eq!(readable_format("%d.%m.%Y %H:%M:%S"), "DD.MM.YYYY hh:mm:ss");
-}
-
-#[test]
-fn reads_the_token_counts() {
-    let response = HttpResponse {
-        status: 200,
-        body: json!({"choices": [], "usage": {
-            "prompt_tokens": 900,
-            "completion_tokens": 80,
-            "prompt_tokens_details": {"cached_tokens": 850},
-        }})
-        .to_string()
-        .into_bytes(),
-    };
-
-    assert_eq!(
-        usage(&response),
-        Some(Usage {
-            prompt_tokens: 900,
-            cached_tokens: Some(850),
-            completion_tokens: 80
-        })
-    );
-}
-
-#[test]
-fn reads_no_token_counts_of_a_response_without() {
-    assert_eq!(usage(&completion("{}")), None);
 }
 
 fn messages(request: &HttpRequest) -> &Vec<Value> {
@@ -482,8 +402,152 @@ fn country_is_none_if_unknown_or_missing() {
 
 #[test]
 fn country_reply_is_the_reply_after_thinking() {
+    assert_eq!(country_reply("<think>hm</think> AT\n"), "AT");
+}
+
+/// The events of a streamed chat completion whose message comes in the `pieces`, ending with
+/// `finish_reason`.
+fn events(pieces: &[&str], finish_reason: &str) -> Vec<String> {
+    let mut events: Vec<String> = pieces
+        .iter()
+        .map(|piece| {
+            json!({"choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": null}]})
+        })
+        .chain([json!({"choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}]})])
+        .map(|chunk| format!("data: {chunk}"))
+        .collect();
+    events.push("data: [DONE]".to_owned());
+    events
+}
+
+fn read(lines: &[String]) -> Result<Reply, AnswerError> {
+    let mut stream = ReplyStream::default();
+    for line in lines {
+        stream.read_line(line)?;
+    }
+    stream.finish()
+}
+
+#[test]
+fn requests_a_stream_with_the_token_counts() {
+    let request = request(&config(), None, "BILLA", &Hints::default());
+
+    assert_eq!(body(&request)["stream"], true);
+    assert_eq!(body(&request)["stream_options"]["include_usage"], true);
+}
+
+#[test]
+fn joins_the_streamed_pieces_of_the_message() {
+    let reply = read(&events(&["{\"total\": ", "\"1,49\"}"], "stop")).unwrap();
+
+    assert_eq!(reply.content, "{\"total\": \"1,49\"}");
+}
+
+#[test]
+fn skips_blank_lines_comments_and_other_fields() {
+    let mut lines = vec![
+        String::new(),
+        ": keep-alive".to_owned(),
+        "event: message".to_owned(),
+    ];
+    lines.extend(events(&["{}"], "stop"));
+
+    assert_eq!(read(&lines).unwrap().content, "{}");
+}
+
+#[test]
+fn counts_the_chunks_of_thinking_and_of_the_message() {
+    let mut stream = ReplyStream::default();
+    for reasoning in ["Total", " is"] {
+        let chunk = json!({"choices": [{"delta": {"content": "", "reasoning": reasoning}}]});
+        stream.read_line(&format!("data: {chunk}")).unwrap();
+    }
+    let chunk = json!({"choices": [{"delta": {"reasoning_content": "so"}}]});
+    stream.read_line(&format!("data: {chunk}")).unwrap();
+    for line in events(&["{}"], "stop") {
+        stream.read_line(&line).unwrap();
+    }
+
     assert_eq!(
-        country_reply(&completion("<think>hm</think> AT\n")).unwrap(),
-        "AT"
+        stream.progress(),
+        Progress {
+            thinking: 3,
+            message: 1
+        }
+    );
+}
+
+#[test]
+fn reads_the_token_counts() {
+    let mut lines = events(&["{}"], "stop");
+    let usage = json!({"choices": [], "usage": {
+        "prompt_tokens": 900,
+        "completion_tokens": 80,
+        "prompt_tokens_details": {"cached_tokens": 850},
+    }});
+    lines.insert(lines.len() - 1, format!("data: {usage}"));
+
+    assert_eq!(
+        read(&lines).unwrap().usage,
+        Some(Usage {
+            prompt_tokens: 900,
+            cached_tokens: Some(850),
+            completion_tokens: 80
+        })
+    );
+}
+
+#[test]
+fn reads_no_token_counts_of_a_stream_without() {
+    assert_eq!(read(&events(&["{}"], "stop")).unwrap().usage, None);
+}
+
+#[test]
+fn reports_a_reply_cut_off_at_the_token_limit() {
+    let error = read(&events(&["{\"total\": "], "length")).unwrap_err();
+
+    assert!(matches!(error, AnswerError::CutOff), "{error:?}");
+}
+
+#[test]
+fn reports_a_stream_without_a_message() {
+    let error = read(&events(&[], "stop")).unwrap_err();
+
+    assert!(matches!(error, AnswerError::NoMessage), "{error:?}");
+}
+
+#[test]
+fn reports_a_line_that_is_no_event() {
+    let error = ReplyStream::default()
+        .read_line("<html>proxy error</html>")
+        .unwrap_err();
+
+    assert!(
+        matches!(&error, AnswerError::NotChatCompletion { line } if line.starts_with("<html>")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn reports_an_event_that_is_no_chunk() {
+    let error = ReplyStream::default()
+        .read_line("data: [1, 2]")
+        .unwrap_err();
+
+    assert!(
+        matches!(error, AnswerError::NotChatCompletion { .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn reports_an_error_in_the_stream() {
+    let error = ReplyStream::default()
+        .read_line(r#"data: {"error": "model ran out of memory"}"#)
+        .unwrap_err();
+
+    assert!(
+        matches!(&error, AnswerError::Server(message) if message == "model ran out of memory"),
+        "{error:?}"
     );
 }

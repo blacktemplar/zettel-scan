@@ -690,3 +690,25 @@ A configuration's `[llm]` without `reasoning_effort` sent none, so Qwen thought:
 receipt took 31 minutes and 4431 tokens instead of 2 minutes. Only the CLI without a
 configuration turned thinking off. Now `reasoning_effort` defaults to `none` everywhere; an
 empty value sends none (the server's default), since TOML has no null.
+
+## 2026-12-12: Booking backends: flows as values, the JSON Lines backend (Phase 7a, 7b)
+
+- **A flow is a value** (`Flow::Io(op, next) | Done | Failed`), not the planned trait with
+  `next_op`/`handle`: with the trait, calling `handle` before `next_op` (or twice) is a runtime
+  error; with the value, only the step that asked for an operation can be resumed, once.
+  `and_then`/`map` compose flows from three primitives (read, append, write a blob), so the
+  backends need no hand-written state machines. Flows are `Send`, for the server.
+- **The booking id of the JSON Lines backend is the platform's receipt id** (the CLI takes the
+  time to the millisecond): ids need randomness or a clock, which the core has not, and a
+  UUID crate in the core is a dependency not needed otherwise.
+- **The account** is the card's (from `card_last4_map`) if paid by card, else the payment
+  method's from the new `Config::accounts` (cash included); an edited payment method or account
+  overrides. A receipt without merchant, date, total or account cannot be booked.
+- **Duplicates** are bookings of the same day, amount and currency, not the same merchant: the
+  same receipt read twice may get its merchant spelled differently, and two purchases of the
+  same amount on one day only cost a review (`PossibleDuplicate`, blocking).
+- **The JSON Lines backend's categories** are those booked so far, so the LLM can be offered
+  them (`list_categories`), though any are taken.
+- `scan --book` refuses a receipt with a blocking review reason (or a possible duplicate) unless
+  `--confirm` is given, with `--merchant`/`--category` to correct those; `--dry-run` prints what
+  would be written.

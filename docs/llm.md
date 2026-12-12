@@ -8,13 +8,13 @@ Studio, LocalAI, or a hosted API (which receives the receipt's text, never the p
 
 ```sh
 # a photo: OCR, QR codes, the LLM's answer and the receipt extracted from it, each with its time
-zettel-scan-cli scan photo.jpg --llm-model qwen3.5:9b --llm-reasoning none --llm-temperature 0
+zettel-scan-cli scan photo.jpg --llm-model qwen3.5:9b
 
 # a saved OCR result (zettel-scan-cli ocr photo.jpg > receipt.json): no OCR, quicker to iterate
-zettel-scan-cli llm receipt.json --llm-model qwen3.5:9b --llm-reasoning none
+zettel-scan-cli llm receipt.json --llm-model qwen3.5:9b
 
 # the answer recorded for `eval` (fixtures/README.md)
-zettel-scan-cli llm receipt.json --llm-model qwen3.5:9b --llm-reasoning none \
+zettel-scan-cli llm receipt.json --llm-model qwen3.5:9b \
   --llm-record fixtures/private/llm/receipt.qwen3.5-9b.json
 
 # which output modes the endpoint supports
@@ -26,8 +26,11 @@ dev container, Ollama on the host is `http://host.docker.internal:11434/v1`
 (`.devcontainer/README.md`). An API key, if the server needs one, is read from
 `ZETTEL_SCAN_LLM_API_KEY`.
 
-- **`--llm-reasoning none`** turns off the thinking of models that think before answering (Qwen
-  3.x): on a CPU, thinking takes minutes and thousands of tokens per receipt.
+- **Defaults without a configuration:** `--llm-reasoning none` (turns off the thinking of models
+  that think before answering, such as Qwen 3.x: on a CPU, thinking takes minutes and thousands
+  of tokens per receipt) and `--llm-temperature 0` (the same answer every time: at the model's
+  default temperature, qwen3.5:9b read a Debit Mastercard as debit in one run and credit in the
+  next). `--llm-reasoning medium` turns thinking on.
 - **Ollama's context length:** Ollama gives a model only 4096 tokens (prompt and reply) unless
   told otherwise, on machines without much GPU memory. A receipt takes 700–1800 tokens and an
   answer without thinking ~150, but thinking takes thousands: the reply is cut off before the

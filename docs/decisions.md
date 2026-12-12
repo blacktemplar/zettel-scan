@@ -616,3 +616,11 @@ answer. Small requests with thinking answer right in both JSON modes.
   in `SUTTERLUTY Dornbirn`), instead of the packs' keyword normalization.
 - **`scan` and `llm` need an LLM**: without the rules, nothing else extracts. The synthetic
   fixtures, made for the rules, have no recorded answers and stay as examples of OCR results.
+
+## 2026-12-12: Temperature 0 by default
+
+At the model's default temperature (Ollama's qwen3.5: 1), qwen3.5:9b read the SPAR receipt's
+"Debit Mastercard" as a credit card in one run and as a debit card in the recorded one; at 0 it
+answered debit card twice, in half the time (the prompt cached). Without a configuration the CLI
+sends temperature 0 and `reasoning_effort: none`; the recorded answers of the 2026-12-12 runs
+were taken at the default temperature, so a rerun at 0 may differ in single fields.

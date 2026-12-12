@@ -30,10 +30,11 @@ pub(crate) struct LlmArgs {
     /// How the answer's JSON is enforced.
     #[arg(long = "llm-output", value_enum)]
     output: Option<Output>,
-    /// Sent as `reasoning_effort` (`none` turns a thinking model's thinking off).
+    /// Sent as `reasoning_effort` (`none`, the default without a configuration, turns a thinking
+    /// model's thinking off).
     #[arg(long = "llm-reasoning")]
     reasoning_effort: Option<String>,
-    /// Sent as `temperature`.
+    /// Sent as `temperature` (default without a configuration: 0).
     #[arg(long = "llm-temperature")]
     temperature: Option<f32>,
     /// Asks for the items (slow) instead of a summary of what was bought.
@@ -109,12 +110,14 @@ impl LlmArgs {
     pub(crate) fn llm(&self, configured: Option<LlmConfig>) -> anyhow::Result<Option<Llm>> {
         let mut config = match (configured, &self.model) {
             (Some(config), _) => config,
+            // Without a configuration: as measured best (docs/decisions.md), deterministic and
+            // without thinking.
             (None, Some(model)) => LlmConfig {
                 base_url: "http://localhost:11434/v1".to_owned(),
                 model: model.clone(),
                 output: OutputMode::default(),
-                temperature: None,
-                reasoning_effort: None,
+                temperature: Some(0.0),
+                reasoning_effort: Some("none".to_owned()),
                 max_input_chars: None,
                 prompt: None,
                 items: false,

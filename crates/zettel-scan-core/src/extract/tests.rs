@@ -139,6 +139,26 @@ fn accepts_a_total_that_is_the_amount_handed_over_less_the_change() {
 }
 
 #[test]
+fn takes_a_negative_change_as_given_back() {
+    let receipt = Extract::new()
+        .answer(|a| {
+            a.total = text("34,99");
+            a.amount_given = text("50,00");
+            a.change = text("-15,01");
+        })
+        .run(ReceiptBuilder::new().lines(&["Summe 34,99", "Bar 50,00", "Zurück -15,01"]));
+
+    assert!(
+        !receipt
+            .review_reasons
+            .iter()
+            .any(|reason| matches!(reason, ReviewReason::PaymentMismatch { .. })),
+        "{:?}",
+        receipt.review_reasons
+    );
+}
+
+#[test]
 fn derives_the_total_from_the_payment_to_review() {
     let receipt = Extract::new()
         .answer(|a| {
@@ -197,6 +217,30 @@ fn finds_a_date_printed_month_first_or_with_slashes_and_a_short_year() {
         .run(ReceiptBuilder::new().line("6017 803523 12/09/26"));
 
     assert!(!has(&receipt, &ReviewReason::DateNotPrinted));
+}
+
+#[test]
+fn finds_a_date_whose_month_is_a_word() {
+    for line in [
+        "gültig am Sa., 29. Nov. 2025",
+        "Nov 29, 2025 3:15 PM",
+        "29 novembre 2025",
+    ] {
+        let receipt = Extract::new()
+            .answer(|a| a.date = text("2025-11-29"))
+            .run(ReceiptBuilder::new().line(line));
+
+        assert!(!has(&receipt, &ReviewReason::DateNotPrinted), "{line}");
+    }
+}
+
+#[test]
+fn flags_a_date_whose_day_and_year_are_on_different_lines() {
+    let receipt = Extract::new()
+        .answer(|a| a.date = text("2025-11-29"))
+        .run(ReceiptBuilder::new().lines(&["Kasse 29", "2025 Danke"]));
+
+    assert!(has(&receipt, &ReviewReason::DateNotPrinted));
 }
 
 #[test]

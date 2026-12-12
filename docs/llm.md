@@ -13,6 +13,10 @@ zettel-scan-cli scan photo.jpg --llm-model qwen3.5:4b --llm-reasoning none --llm
 # a saved OCR result (zettel-scan-cli ocr photo.jpg > receipt.json): no OCR, quicker to iterate
 zettel-scan-cli llm receipt.json --llm-model qwen3.5:4b --llm-reasoning none
 
+# the answer recorded for `eval` (fixtures/README.md)
+zettel-scan-cli llm receipt.json --llm-model qwen3.5:9b --llm-reasoning none \
+  --llm-record fixtures/private/llm/receipt.qwen3.5-9b.json
+
 # which output modes the endpoint supports
 zettel-scan-cli llm-check --llm-model qwen3.5:4b
 ```
@@ -24,6 +28,9 @@ dev container, Ollama on the host is `http://host.docker.internal:11434/v1`
 
 - **`--llm-reasoning none`** turns off the thinking of models that think before answering (Qwen
   3.x): on a CPU, thinking takes minutes and thousands of tokens per receipt.
+- **`--llm-country`**: which country hints the model gets: `config` (default: the configured
+  locale packs'), `none`, `ask` (the model names the country first, in the same conversation)
+  or `ask-separately`; measured without effect (`docs/decisions.md`), so `none` is the plan.
 - **`--llm-output`**: `json-schema` (default: the server constrains the answer to the schema),
   `json-object` (to JSON only) or `prompt` (no constraint; the JSON is taken from the reply).
   The schema is in the prompt in every mode.

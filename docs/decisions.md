@@ -565,3 +565,20 @@ printed means cash" (simulated); right of 17, mean time per receipt:
 - **Locale packs keep only their QR parsers;** all are tried, since a QR payload's format tells
   its country.
 - Thinking (qwen3.5:9b on its 4 errors) is not measured yet: the answers came back empty.
+
+## 2026-12-12: The checks catch every wrong total, date and payment of qwen3.5:9b (VERIFY)
+
+`eval` on the recorded answers without hints (the 2026-12-12 run above) through `extract`, OCR
+only; right/caught/booked of 17 (caught: a blocking review reason other than the category's):
+
+| extractor | merchant | date | time | total | payment |
+|---|---|---|---|---|---|
+| the rules | 12/2/3 | 13/4/0 | 13/4/0 | 13/4/0 | 13/4/0 |
+| qwen3.5:4b + checks | 15/0/2 | 15/2/0 | 17/0/0 | 16/1/0 | 12/4/1 |
+| qwen3.5:9b + checks | 15/1/1 | 17/0/0 | 17/0/0 | 15/2/0 | 15/2/0 |
+
+- With 9b no wrong total, date or payment would be booked; its two wrong totals fail "printed
+  nowhere" and "handed over less change", its empty payment is unknown. Its one booked error is
+  a merchant misread by OCR (`SPARO`), which a merchant rule fixes for good.
+- 4b books one wrong payment (a Debit Mastercard as credit card): 9b stays the default.
+- The rules book no wrong total either, but get 4 fewer right.

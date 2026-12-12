@@ -537,3 +537,31 @@ right of 17:
 - **The instruction names no words of any language** (no `Summe`, no `Bankomat`): it must serve
   receipts of every language alike; the measurements decide where hints from the locale packs are
   needed.
+
+## 2026-12-12: No language selection: one universal request (VERIFY)
+
+The same 17 photos, with a line that a card named debit is a debit card and the rule "change
+printed means cash" (simulated); right of 17, mean time per receipt:
+
+| hints | model | merchant | date | time | total | payment | time |
+|---|---|---|---|---|---|---|---|
+| none | qwen3.5:4b | 16 | 15 | 17 | 16 | 12 | 36 s |
+| none | qwen3.5:9b | 16 | 17 | 17 | 15 | 15 | 65 s |
+| the country's, asked first in the same conversation | qwen3.5:4b | 15 | 16 | 17 | 15 | 13 | 33 s |
+| the same | qwen3.5:9b | 16 | 17 | 17 | 14 | 13 | 73 s |
+| the country's, asked first in a request of its own | qwen3.5:4b | 16 | 16 | 17 | 17 | 14 | 49 s |
+
+- **The user selects no languages or countries, and the model is not asked for one:** the
+  country's hints (date order, payment words) did not help; even told that `BAR` means cash, both
+  models left a Hofer receipt's `Bar` empty. Without hints, 4b misread two dates (both printed
+  nowhere or implausible, so the checks catch them); 9b read all. Differences between the runs
+  of 1–2 receipts are noise of small samples.
+- **Asking first costs almost nothing in one conversation:** the country took 2 tokens, and the
+  server reused the conversation's start (`cached_tokens`); in a request of its own, ~15 s more.
+  Servers also cache the fixed instruction across receipts (495 tokens), so it comes first.
+- **qwen3.5:9b is the default:** fewer errors are worth ~1 minute per receipt in an asynchronous
+  workflow. Its remaining errors (a payment left empty, two totals) all fail a check and go to
+  review.
+- **Locale packs keep only their QR parsers;** all are tried, since a QR payload's format tells
+  its country.
+- Thinking (qwen3.5:9b on its 4 errors) is not measured yet: the answers came back empty.

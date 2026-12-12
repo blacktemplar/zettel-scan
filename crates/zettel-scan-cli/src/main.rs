@@ -314,9 +314,18 @@ fn report(
         println!("{payload}");
     }
     let text = receipt_text(&rows::rebuild(&input.ocr));
-    let asked = llm.ask(&text, hints)?;
-    println!("== LLM ({}, {})", llm.config.model, asked.cost());
-    print_json(&asked.answer)?;
+    let reading = llm.read(&text, hints)?;
+    if let Some(country) = &reading.country {
+        let (reply, code) = &country.answer;
+        println!(
+            "== Country ({}, {}): {reply:?} -> {}",
+            llm.config.model,
+            country.cost(),
+            code.as_deref().unwrap_or("none")
+        );
+    }
+    println!("== LLM ({}, {})", llm.config.model, reading.fields.cost());
+    print_json(&reading.fields.answer)?;
     println!("== Rules");
     print_json(&parsing.parse(input)?)
 }

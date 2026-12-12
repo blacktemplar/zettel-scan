@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     http::{HttpRequest, HttpResponse, Method},
-    locale::LocaleSet,
+    locale::{LocaleSet, PaymentWords},
     rows::Row,
 };
 
@@ -22,7 +22,8 @@ errors (wrong or missing letters, digits read as letters). Extract what is print
 - total: the amount of the total row as printed; null if that row is unreadable.
 - amount_given and change: the amount handed over (cash or card) and the change returned, as \
 printed.
-- payment: cash, debit_card, credit_card, or other.
+- payment: cash, debit_card, credit_card, or other. A card named debit (e.g. Debit Mastercard, \
+Visa Debit) is a debit card, whatever its brand.
 - card_last4: the last four digits of the card paid with, if printed.
 - category: of the purchase as a whole, one of the categories given, if any fits.
 Copy values as printed; do not compute any. Use null for anything not on the receipt.";
@@ -87,13 +88,15 @@ pub struct Hints {
     pub currencies: Vec<String>,
     /// How dates are printed, e.g. `["DD.MM.YYYY"]`.
     pub date_formats: Vec<String>,
+    /// Words for the payment methods, as printed on receipts.
+    pub payment_words: PaymentWords,
     /// The categories the model may choose from; none: it suggests none.
     pub categories: Vec<String>,
 }
 
 impl Hints {
-    /// The hints of `locales` (countries, currencies and date formats, without repeats), with
-    /// `categories`.
+    /// The hints of `locales` (countries, currencies, date formats and payment words, without
+    /// repeats), with `categories`.
     pub fn new(locales: &LocaleSet, categories: Vec<String>) -> Self {
         let mut hints = Hints {
             categories,
@@ -105,6 +108,17 @@ impl Hints {
             push_new(&mut hints.currencies, pack.currency().to_owned());
             for format in pack.date_formats() {
                 push_new(&mut hints.date_formats, readable_format(format.as_str()));
+            }
+            let words = pack.payment_words();
+            for (list, more) in [
+                (&mut hints.payment_words.cash, &words.cash),
+                (&mut hints.payment_words.change, &words.change),
+                (&mut hints.payment_words.debit, &words.debit),
+                (&mut hints.payment_words.credit, &words.credit),
+            ] {
+                for word in more {
+                    push_new(list, word.clone());
+                }
             }
         }
         hints
@@ -138,6 +152,13 @@ pub fn receipt_text(rows: &[Row]) -> String {
     rows.iter().map(Row::text).collect::<Vec<_>>().join("\n")
 }
 
+/// What the first turn of a conversation asks ([`country_request`]).
+pub const COUNTRY_QUESTION: &str = "Which country is this receipt from? Answer with its ISO \
+3166-1 alpha-2 code only (e.g. FR), or XX if you cannot tell.";
+
+/// What the last turn of a conversation asks, after the hints ([`request_after_country`]).
+const FIELDS_QUESTION: &str = "Now extract the receipt's data.";
+
 /// The chat request asking the model of `config` to extract the receipt `text` (see
 /// [`receipt_text`]), with `hints`; `api_key`, if given, is sent as a bearer token.
 pub fn request(
@@ -146,31 +167,110 @@ pub fn request(
     text: &str,
     hints: &Hints,
 ) -> HttpRequest {
-    let text = match config.max_input_chars {
+    let schema = schema(&hints.categories, config.items);
+    let mut system = system_prompt(config, &schema);
+    system.push_str(&hints_text(hints));
+    let messages = json!([
+        {"role": "system", "content": system},
+        {"role": "user", "content": cut(config, text)},
+    ]);
+    chat(config, api_key, messages, Some(schema))
+}
+
+/// The first turn of a conversation about the receipt `text`: asks the model of `config` which
+/// country the receipt is from ([`COUNTRY_QUESTION`]), so that the second turn
+/// ([`request_after_country`]) can give that country's hints. The two turns share their start,
+/// which servers caching prompts read only once. Its answer is read by [`country`].
+pub fn country_request(
+    config: &LlmConfig,
+    api_key: Option<&str>,
+    text: &str,
+    categories: &[String],
+) -> HttpRequest {
+    let messages = Value::Array(country_messages(config, text, categories));
+    chat(config, api_key, messages, None)
+}
+
+/// The second turn after [`country_request`], whose reply was `reply`: gives `hints` (those of
+/// the country the model named) and asks for the receipt's data, as [`request`] does.
+pub fn request_after_country(
+    config: &LlmConfig,
+    api_key: Option<&str>,
+    text: &str,
+    reply: &str,
+    hints: &Hints,
+) -> HttpRequest {
+    let mut messages = country_messages(config, text, &hints.categories);
+    messages.push(json!({"role": "assistant", "content": reply}));
+    let mut question = hints_text(hints).trim_start().to_owned();
+    if !question.is_empty() {
+        question.push('\n');
+    }
+    question.push_str(FIELDS_QUESTION);
+    messages.push(json!({"role": "user", "content": question}));
+    let schema = schema(&hints.categories, config.items);
+    chat(config, api_key, Value::Array(messages), Some(schema))
+}
+
+fn country_messages(config: &LlmConfig, text: &str, categories: &[String]) -> Vec<Value> {
+    let schema = schema(categories, config.items);
+    vec![
+        json!({"role": "system", "content": system_prompt(config, &schema)}),
+        json!({"role": "user", "content": cut(config, text)}),
+        json!({"role": "user", "content": COUNTRY_QUESTION}),
+    ]
+}
+
+/// The reply of a [`country_request`]'s response.
+///
+/// # Errors
+///
+/// As [`answer`], except that any reply is taken.
+pub fn country_reply(response: &HttpResponse) -> Result<String, AnswerError> {
+    let reply = reply(response)?;
+    Ok(after_thinking(&reply).trim().to_owned())
+}
+
+/// The country code in the `reply` to a [`country_request`], in lowercase (as locale pack codes
+/// are): its first word of two uppercase ASCII letters; `None` if there is none or it is `XX`.
+pub fn country(reply: &str) -> Option<String> {
+    after_thinking(reply)
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .find(|word| word.len() == 2 && word.bytes().all(|b| b.is_ascii_uppercase()))
+        .map(str::to_ascii_lowercase)
+        .filter(|code| code != "xx")
+}
+
+/// `text` cut to [`LlmConfig::max_input_chars`].
+fn cut<'a>(config: &LlmConfig, text: &'a str) -> &'a str {
+    match config.max_input_chars {
         Some(max) => text
             .char_indices()
             .nth(max)
             .map_or(text, |(at, _)| &text[..at]),
         None => text,
-    };
-    let schema = schema(&hints.categories, config.items);
+    }
+}
+
+/// A chat completions request of `messages`, constrained to `schema` as [`LlmConfig::output`]
+/// says (not at all without one).
+fn chat(
+    config: &LlmConfig,
+    api_key: Option<&str>,
+    messages: Value,
+    schema: Option<Value>,
+) -> HttpRequest {
     let mut body = Map::new();
     body.insert("model".to_owned(), json!(config.model));
-    body.insert(
-        "messages".to_owned(),
-        json!([
-            {"role": "system", "content": system_prompt(config, hints, &schema)},
-            {"role": "user", "content": text},
-        ]),
-    );
+    body.insert("messages".to_owned(), messages);
     if let Some(temperature) = config.temperature {
         body.insert("temperature".to_owned(), json!(temperature));
     }
     if let Some(effort) = &config.reasoning_effort {
         body.insert("reasoning_effort".to_owned(), json!(effort));
     }
-    match config.output {
-        OutputMode::JsonSchema => {
+    match (config.output, schema) {
+        (OutputMode::JsonSchema, Some(schema)) => {
             body.insert(
                 "response_format".to_owned(),
                 json!({
@@ -179,10 +279,10 @@ pub fn request(
                 }),
             );
         }
-        OutputMode::JsonObject => {
+        (OutputMode::JsonObject, Some(_)) => {
             body.insert("response_format".to_owned(), json!({"type": "json_object"}));
         }
-        OutputMode::Prompt => {}
+        _ => {}
     }
     HttpRequest {
         method: Method::Post,
@@ -195,7 +295,8 @@ pub fn request(
     }
 }
 
-fn system_prompt(config: &LlmConfig, hints: &Hints, schema: &Value) -> String {
+/// The instruction, the items' or summary's line and the schema.
+fn system_prompt(config: &LlmConfig, schema: &Value) -> String {
     let mut prompt = config
         .prompt
         .as_deref()
@@ -207,29 +308,47 @@ fn system_prompt(config: &LlmConfig, hints: &Hints, schema: &Value) -> String {
     } else {
         SUMMARY_PROMPT
     });
+    prompt.push_str(&format!(
+        "\nAsked for the receipt's data, answer with one JSON object of this JSON schema, nothing \
+         else:\n{schema}"
+    ));
+    prompt
+}
+
+/// The lines telling `hints`, each starting with a line break; empty without hints.
+fn hints_text(hints: &Hints) -> String {
+    let mut text = String::new();
     let list = |values: &[String]| values.join(", ");
     if !hints.countries.is_empty() {
-        prompt.push_str(&format!(
+        text.push_str(&format!(
             "\nThe receipt is most likely from {}.",
             list(&hints.countries)
         ));
     }
     if !hints.currencies.is_empty() {
-        prompt.push_str(&format!("\nCurrency: {}.", list(&hints.currencies)));
+        text.push_str(&format!("\nCurrency: {}.", list(&hints.currencies)));
     }
     if !hints.date_formats.is_empty() {
-        prompt.push_str(&format!(
+        text.push_str(&format!(
             "\nDates are usually printed as {}.",
             list(&hints.date_formats)
         ));
     }
-    if !hints.categories.is_empty() {
-        prompt.push_str(&format!("\nCategories: {}.", list(&hints.categories)));
+    let words = &hints.payment_words;
+    for (name, list_of) in [
+        ("cash", &words.cash),
+        ("the change returned", &words.change),
+        ("debit cards", &words.debit),
+        ("credit cards", &words.credit),
+    ] {
+        if !list_of.is_empty() {
+            text.push_str(&format!("\nWords for {name}: {}.", list(list_of)));
+        }
     }
-    prompt.push_str(&format!(
-        "\nAnswer with one JSON object of this JSON schema, nothing else:\n{schema}"
-    ));
-    prompt
+    if !hints.categories.is_empty() {
+        text.push_str(&format!("\nCategories: {}.", list(&hints.categories)));
+    }
+    text
 }
 
 /// The JSON schema of [`LlmAnswer`], with `items` or else a `summary`, the category one of
@@ -391,24 +510,48 @@ struct Completion {
 }
 
 /// How many tokens a request took, as the server counted them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Usage {
     /// Of the request: instruction, schema and receipt.
     pub prompt_tokens: u32,
+    /// Of the prompt tokens, those the server had cached from an earlier request with the same
+    /// start; `None` if it does not say.
+    pub cached_tokens: Option<u32>,
     /// Of the answer (with any thinking).
     pub completion_tokens: u32,
 }
 
 #[derive(Deserialize)]
 struct UsageOnly {
-    usage: Usage,
+    usage: RawUsage,
+}
+
+#[derive(Deserialize)]
+struct RawUsage {
+    prompt_tokens: u32,
+    completion_tokens: u32,
+    #[serde(default)]
+    prompt_tokens_details: Option<PromptTokensDetails>,
+}
+
+#[derive(Deserialize)]
+struct PromptTokensDetails {
+    #[serde(default)]
+    cached_tokens: Option<u32>,
 }
 
 /// The token counts of `response`, if it is a chat completion that has them.
 pub fn usage(response: &HttpResponse) -> Option<Usage> {
-    serde_json::from_slice::<UsageOnly>(&response.body)
-        .ok()
-        .map(|only| only.usage)
+    let raw = serde_json::from_slice::<UsageOnly>(&response.body)
+        .ok()?
+        .usage;
+    Some(Usage {
+        prompt_tokens: raw.prompt_tokens,
+        cached_tokens: raw
+            .prompt_tokens_details
+            .and_then(|details| details.cached_tokens),
+        completion_tokens: raw.completion_tokens,
+    })
 }
 
 #[derive(Deserialize)]
@@ -430,6 +573,12 @@ struct Message {
 /// If the status is not 2xx, the response is no chat completion or has no message, or the
 /// reply holds no JSON object of the answer's shape.
 pub fn answer(response: &HttpResponse) -> Result<LlmAnswer, AnswerError> {
+    let reply = reply(response)?;
+    serde_json::from_str(json_object(&reply)).map_err(|error| AnswerError::Invalid { reply, error })
+}
+
+/// The message of the chat completion `response`.
+fn reply(response: &HttpResponse) -> Result<String, AnswerError> {
     if !(200..300).contains(&response.status) {
         return Err(AnswerError::Status {
             status: response.status,
@@ -438,21 +587,25 @@ pub fn answer(response: &HttpResponse) -> Result<LlmAnswer, AnswerError> {
     }
     let completion: Completion =
         serde_json::from_slice(&response.body).map_err(AnswerError::NotChatCompletion)?;
-    let reply = completion
+    completion
         .choices
         .into_iter()
         .next()
         .and_then(|choice| choice.message.content)
-        .ok_or(AnswerError::NoMessage)?;
-    serde_json::from_str(json_object(&reply)).map_err(|error| AnswerError::Invalid { reply, error })
+        .ok_or(AnswerError::NoMessage)
+}
+
+/// `reply` after any `</think>`.
+fn after_thinking(reply: &str) -> &str {
+    reply
+        .rsplit_once("</think>")
+        .map_or(reply, |(_, after)| after)
 }
 
 /// The JSON object in `reply`: from its first `{` to its last `}` after any `</think>`; all of
 /// it if there is none.
 fn json_object(reply: &str) -> &str {
-    let reply = reply
-        .rsplit_once("</think>")
-        .map_or(reply, |(_, after)| after);
+    let reply = after_thinking(reply);
     match (reply.find('{'), reply.rfind('}')) {
         (Some(start), Some(end)) if start < end => &reply[start..=end],
         _ => reply,

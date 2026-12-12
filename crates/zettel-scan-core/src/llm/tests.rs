@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    locale::{Locale, LocaleSet},
+    locale::{Locale, LocaleSet, PaymentWords},
     test_support::PackBuilder,
 };
 
@@ -145,6 +145,10 @@ fn tells_the_hints_in_the_prompt() {
         countries: vec!["AT".to_owned(), "DE".to_owned()],
         currencies: vec!["EUR".to_owned()],
         date_formats: vec!["DD.MM.YYYY".to_owned()],
+        payment_words: PaymentWords {
+            cash: vec!["BAR".to_owned()],
+            ..PaymentWords::default()
+        },
         categories: vec!["Groceries".to_owned()],
     };
 
@@ -154,6 +158,8 @@ fn tells_the_hints_in_the_prompt() {
     assert!(prompt.contains("most likely from AT, DE."), "{prompt}");
     assert!(prompt.contains("Currency: EUR."), "{prompt}");
     assert!(prompt.contains("printed as DD.MM.YYYY."), "{prompt}");
+    assert!(prompt.contains("Words for cash: BAR."), "{prompt}");
+    assert!(!prompt.contains("Words for debit"), "{prompt}");
     assert!(prompt.contains("Categories: Groceries."), "{prompt}");
 }
 
@@ -246,17 +252,18 @@ fn schema_requires_every_property() {
 
 #[test]
 fn hints_of_the_locales_without_repeats() {
-    let pack = |code: &str, formats: Value| {
+    let pack = |code: &str, formats: Value, cash: Value| {
         let pack = PackBuilder::new()
             .set("code", code)
             .set("date_formats", formats)
+            .set("payment.cash", cash)
             .build()
             .unwrap();
         Locale::new(pack, None)
     };
     let locales = LocaleSet::new(vec![
-        pack("at", json!(["%d.%m.%Y %H:%M"])),
-        pack("de", json!(["%d.%m.%Y %H:%M", "%d.%m.%y"])),
+        pack("at", json!(["%d.%m.%Y %H:%M"]), json!(["BAR", "RÜCKGELD"])),
+        pack("de", json!(["%d.%m.%Y %H:%M", "%d.%m.%y"]), json!(["BAR"])),
     ])
     .unwrap();
 
@@ -268,6 +275,10 @@ fn hints_of_the_locales_without_repeats() {
             countries: vec!["AT".to_owned(), "DE".to_owned()],
             currencies: vec!["EUR".to_owned()],
             date_formats: vec!["DD.MM.YYYY hh:mm".to_owned(), "DD.MM.YY".to_owned()],
+            payment_words: PaymentWords {
+                cash: vec!["BAR".to_owned(), "RÜCKGELD".to_owned()],
+                ..PaymentWords::default()
+            },
             categories: vec!["Groceries".to_owned()],
         }
     );
@@ -383,15 +394,20 @@ fn readable_format_of_a_strtime_format() {
 fn reads_the_token_counts() {
     let response = HttpResponse {
         status: 200,
-        body: json!({"choices": [], "usage": {"prompt_tokens": 900, "completion_tokens": 80}})
-            .to_string()
-            .into_bytes(),
+        body: json!({"choices": [], "usage": {
+            "prompt_tokens": 900,
+            "completion_tokens": 80,
+            "prompt_tokens_details": {"cached_tokens": 850},
+        }})
+        .to_string()
+        .into_bytes(),
     };
 
     assert_eq!(
         usage(&response),
         Some(Usage {
             prompt_tokens: 900,
+            cached_tokens: Some(850),
             completion_tokens: 80
         })
     );
@@ -400,4 +416,74 @@ fn reads_the_token_counts() {
 #[test]
 fn reads_no_token_counts_of_a_response_without() {
     assert_eq!(usage(&completion("{}")), None);
+}
+
+fn messages(request: &HttpRequest) -> &Vec<Value> {
+    body(request)["messages"].as_array().unwrap()
+}
+
+#[test]
+fn country_request_asks_for_the_country_after_the_receipt_without_format() {
+    let request = country_request(&config(), None, "BILLA", &[]);
+
+    let messages = messages(&request);
+    assert_eq!(messages[1]["content"], "BILLA");
+    assert_eq!(messages.last().unwrap()["content"], COUNTRY_QUESTION);
+    assert!(!body(&request).contains_key("response_format"));
+}
+
+#[test]
+fn second_turn_starts_with_the_first_and_its_reply() {
+    let first = country_request(&config(), None, "BILLA", &[]);
+
+    let second = request_after_country(&config(), None, "BILLA", "AT", &Hints::default());
+
+    let (first, second) = (messages(&first), messages(&second));
+    assert_eq!(second[..first.len()], first[..]);
+    assert_eq!(second[first.len()]["role"], "assistant");
+    assert_eq!(second[first.len()]["content"], "AT");
+}
+
+#[test]
+fn second_turn_gives_the_hints_and_asks_for_the_answer_in_its_format() {
+    let hints = Hints {
+        payment_words: PaymentWords {
+            cash: vec!["BAR".to_owned()],
+            ..PaymentWords::default()
+        },
+        ..Hints::default()
+    };
+
+    let request = request_after_country(&config(), None, "", "AT", &hints);
+
+    let last = messages(&request).last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(last.starts_with("Words for cash: BAR.\n"), "{last}");
+    assert!(last.ends_with(FIELDS_QUESTION), "{last}");
+    assert_eq!(body(&request)["response_format"]["type"], "json_schema");
+}
+
+#[test]
+fn country_is_the_first_uppercase_two_letter_word() {
+    assert_eq!(country("AT").as_deref(), Some("at"));
+    assert_eq!(country("It is ES.").as_deref(), Some("es"));
+    assert_eq!(
+        country("<think>Maybe DE or AT</think>\nAT").as_deref(),
+        Some("at")
+    );
+}
+
+#[test]
+fn country_is_none_if_unknown_or_missing() {
+    assert_eq!(country("XX"), None);
+    assert_eq!(country("I cannot tell."), None);
+}
+
+#[test]
+fn country_reply_is_the_reply_after_thinking() {
+    assert_eq!(
+        country_reply(&completion("<think>hm</think> AT\n")).unwrap(),
+        "AT"
+    );
 }

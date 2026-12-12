@@ -4,7 +4,7 @@ use jiff::civil::DateTime;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-use crate::ocr::OcrResult;
+use crate::{backends::BookingId, ocr::OcrResult};
 
 /// Everything captured of one receipt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -87,7 +87,7 @@ pub enum FieldSource {
 }
 
 /// How a receipt was paid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaymentMethod {
     Cash,
@@ -180,6 +180,8 @@ pub enum ReviewReason {
     TrainingReceipt,
     /// The QR code marks a cancellation (storno) of an earlier sale.
     CancellationReceipt,
+    /// Bookings of the same day, amount and currency exist: the receipt may be booked already.
+    PossibleDuplicate { bookings: Vec<BookingId> },
 }
 
 impl ReviewReason {
@@ -200,7 +202,8 @@ impl ReviewReason {
             | ReviewReason::AmbiguousPayment
             | ReviewReason::NoCategory
             | ReviewReason::TrainingReceipt
-            | ReviewReason::CancellationReceipt => true,
+            | ReviewReason::CancellationReceipt
+            | ReviewReason::PossibleDuplicate { .. } => true,
             ReviewReason::TotalMismatch { .. } | ReviewReason::MerchantGuess => false,
         }
     }

@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
+use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage, codecs::jpeg::JpegEncoder};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use zettel_scan_core::{
     config::Config,
@@ -21,6 +21,7 @@ use zettel_scan_core::{
 };
 use zettel_scan_paddle::Paddle;
 
+mod book;
 mod eval;
 mod llm;
 
@@ -52,7 +53,7 @@ enum Command {
         image: PathBuf,
     },
     /// Reads a photo of a receipt: prints each step (OCR rows, QR codes, the LLM's answer, the
-    /// receipt extracted from it) and how long it took.
+    /// receipt extracted from it) and how long it took; books it with --book.
     Scan {
         /// The photo (JPEG or PNG).
         image: PathBuf,
@@ -62,6 +63,8 @@ enum Command {
         parsing: Parsing,
         #[command(flatten)]
         llm: llm::LlmArgs,
+        #[command(flatten)]
+        booking: book::BookArgs,
     },
     /// Asks an LLM to read a receipt from an OcrResult JSON file, and prints its rows, the LLM's
     /// answer and the receipt extracted from it.
@@ -89,6 +92,11 @@ enum Command {
         /// The fixtures directory; its `private` subdirectory is read too.
         #[arg(default_value = "fixtures")]
         dir: PathBuf,
+    },
+    /// Prints the bookings of a JSON Lines file (the `json_lines` backend) as CSV.
+    Export {
+        /// The JSON Lines file.
+        path: PathBuf,
     },
 }
 
@@ -229,6 +237,7 @@ fn main() -> anyhow::Result<()> {
             models,
             parsing,
             llm: args,
+            booking,
         } => {
             let llm = parsing.llm(&args)?;
             let reader = models.load()?;
@@ -245,13 +254,25 @@ fn main() -> anyhow::Result<()> {
             let image_url = (megapixels > 0.0)
                 .then(|| llm::image_url(&receipt, megapixels))
                 .transpose()?;
-            report(
+            let parsed = report(
                 &input,
                 Some(ocr_time),
                 &llm,
                 image_url.as_deref(),
                 &parsing,
                 args.record.as_deref(),
+            )?;
+            let source = book::Source {
+                ocr_engine: input.ocr.engine.clone(),
+                llm_model: llm.config.model.clone(),
+                qr_code: !input.qr_payloads.is_empty(),
+            };
+            book::book(
+                &booking,
+                &parsing.config()?,
+                &parsed,
+                source,
+                Some(jpeg(&receipt)?),
             )
         }
         Command::Llm {
@@ -273,15 +294,18 @@ fn main() -> anyhow::Result<()> {
             {
                 bail!("--llm-image needs the photo: use scan");
             }
-            report(&input, None, &llm, None, &parsing, args.record.as_deref())
+            report(&input, None, &llm, None, &parsing, args.record.as_deref())?;
+            Ok(())
         }
         Command::LlmCheck { parsing, llm } => llm::check(parsing.llm(&llm)?),
         Command::Eval { dir } => eval::run(&dir),
+        Command::Export { path } => book::export(&path),
     }
 }
 
 /// Prints each step of reading `input`: its OCR rows (with how long OCR took, if given), its QR
-/// codes, the answer of `llm` (written to `record` if given) and the receipt extracted from it.
+/// codes, the answer of `llm` (written to `record` if given) and the receipt extracted from it,
+/// which it returns.
 fn report(
     input: &ReceiptInput,
     ocr_time: Option<Duration>,
@@ -289,7 +313,7 @@ fn report(
     image_url: Option<&str>,
     parsing: &Parsing,
     record: Option<&Path>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<ParsedReceipt> {
     match ocr_time {
         Some(time) => println!("== OCR ({}, {:.1} s)", input.ocr.engine, time.as_secs_f32()),
         None => println!("== OCR ({})", input.ocr.engine),
@@ -308,7 +332,9 @@ fn report(
         fs::write(path, json + "\n").with_context(|| format!("writing {}", path.display()))?;
     }
     println!("== Extracted");
-    print_json(&parsing.extract(input, &asked.answer)?)
+    let parsed = parsing.extract(input, &asked.answer)?;
+    print_json(&parsed)?;
+    Ok(parsed)
 }
 
 fn read(path: &Path) -> anyhow::Result<String> {
@@ -334,6 +360,18 @@ fn open_image(path: &Path) -> anyhow::Result<DynamicImage> {
     image.apply_orientation(orientation);
     Ok(image)
 }
+
+/// `image` as a JPEG.
+fn jpeg(image: &RgbImage) -> anyhow::Result<Vec<u8>> {
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+        .encode_image(image)
+        .context("encoding the photo as JPEG")?;
+    Ok(jpeg)
+}
+
+/// The quality of the JPEGs made of photos (for the LLM and the booking).
+const JPEG_QUALITY: u8 = 85;
 
 fn print_json(value: &impl serde::Serialize) -> anyhow::Result<()> {
     println!("{}", serde_json::to_string_pretty(value)?);

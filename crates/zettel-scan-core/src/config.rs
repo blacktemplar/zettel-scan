@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// What the user configured. Secrets (such as a backend's token) are never part of it.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// The currency of receipts that name none (default `EUR`).
@@ -20,12 +20,54 @@ pub struct Config {
     /// The user's cards by their last four digits; a card found here decides the payment method.
     #[serde(default)]
     pub card_last4_map: BTreeMap<CardLast4, CardAccount>,
+    /// The account paid from per payment method, for receipts whose card is not in
+    /// `card_last4_map`.
+    #[serde(default)]
+    pub accounts: BTreeMap<PaymentMethod, AccountRef>,
     /// Rules naming the merchant (and its category) of a receipt; the first that applies wins.
     #[serde(default)]
     pub merchant_map: Vec<MerchantRule>,
     /// The LLM reading receipts; `None`: none is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub llm: Option<LlmConfig>,
+    /// Where receipts are booked; `None`: nowhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<BackendConfig>,
+    /// The tag of booked receipts (default `receipt-auto`); empty: none.
+    #[serde(default = "default_tag")]
+    pub tag: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            currency: Currency::default(),
+            card_last4_map: BTreeMap::new(),
+            accounts: BTreeMap::new(),
+            merchant_map: Vec::new(),
+            llm: None,
+            backend: None,
+            tag: default_tag(),
+        }
+    }
+}
+
+fn default_tag() -> String {
+    "receipt-auto".to_owned()
+}
+
+/// Which booking backend receipts are booked to, with its settings (secrets are not part of it).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BackendConfig {
+    /// A JSON Lines file (see [`crate::backends::jsonl`]).
+    JsonLines {
+        /// The file.
+        path: String,
+        /// The directory the photos are written to; `None`: they are not kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        photo_dir: Option<String>,
+    },
 }
 
 /// An ISO 4217 currency code: three uppercase ASCII letters.
@@ -205,6 +247,9 @@ mod tests {
         assert_eq!(config.currency.as_str(), "EUR");
         assert!(config.card_last4_map.is_empty());
         assert!(config.merchant_map.is_empty());
+        assert!(config.accounts.is_empty());
+        assert_eq!(config.backend, None);
+        assert_eq!(config.tag, "receipt-auto");
     }
 
     #[test]
@@ -245,7 +290,10 @@ mod tests {
             "card_last4_map": {
                 "0042": { "kind": "credit", "account": { "id": "3", "name": "Visa" } },
             },
+            "accounts": { "cash": { "id": "1", "name": "Wallet" } },
             "merchant_map": [{ "pattern": "spar", "merchant": "SPAR", "category": "Food" }],
+            "backend": { "kind": "json_lines", "path": "receipts.jsonl", "photo_dir": "photos" },
+            "tag": "",
         });
 
         let config: Config = serde_json::from_value(json.clone()).unwrap();

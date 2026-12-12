@@ -217,24 +217,25 @@ pub struct Capabilities {
 pub trait LedgerBackend {
     fn id(&self) -> &str;
     fn capabilities(&self) -> Capabilities;
-    fn list_accounts(&self) -> Box<dyn Flow<Output = Vec<AccountRef>>>;
-    fn list_categories(&self) -> Box<dyn Flow<Output = Vec<String>>>;
-    fn find_duplicates(&self, r: &BookedReceipt) -> Box<dyn Flow<Output = Vec<BookingId>>>;
-    fn book(&self, r: &BookedReceipt, photo: Option<BlobRef>) -> Box<dyn Flow<Output = BookingId>>;
-    fn update(&self, id: &BookingId, patch: &ReceiptPatch) -> Box<dyn Flow<Output = ()>>;
+    fn list_accounts(&self) -> Flow<Vec<AccountRef>>;
+    fn list_categories(&self) -> Flow<Vec<String>>;
+    fn find_duplicates(&self, r: &BookedReceipt) -> Flow<Vec<BookingId>>;
+    fn book(&self, r: &BookedReceipt, photo: Option<BlobRef>) -> Flow<BookingId>;
+    fn update(&self, id: &BookingId, patch: &ReceiptPatch) -> Flow<()>;
 }
 
-/// Sans-IO step machine: the platform executes each operation and feeds the result back.
-pub trait Flow {
-    type Output;
-    fn next_op(&mut self) -> Option<IoOp>;
-    fn handle(&mut self, result: IoResult) -> Result<FlowState<Self::Output>, FlowError>;
+/// Sans-IO flow (module `flow`): the platform performs each operation and resumes the flow
+/// with its result. A flow can only be resumed after it asked, and only once.
+pub enum Flow<T> {
+    Io(IoOp, Next<T>),      // Next::resume(IoResult) -> Flow<T>
+    Done(T),
+    Failed(FlowError),
 }
 pub enum IoOp {
-    Http(HttpRequest),
+    ReadFile   { path: String },
     AppendFile { path: String, data: Vec<u8> },
     WriteBlob  { path: String, blob: BlobRef },
-    ReadFile   { path: String },
+    // Http(HttpRequest) with Firefly (7c)
 }
 ```
 Methods a backend can't support return a flow that immediately yields an empty result or
@@ -466,8 +467,10 @@ Implement §4.4. Order matters: **trait + JSON-Lines first, Firefly second**, so
 shaped by the simple case and Firefly cannot leak into it. With automatic booking on the server,
 `find_duplicates` is part of the check before booking.
 
-**7a — Shared plumbing**
-- I/O types:
+**7a — Shared plumbing (done)**: `flow` (above), `BookedReceipt::new` (a parsed receipt plus
+`ReceiptEdits`; the account by card, else by payment method from `Config::accounts`), a scripted
+test harness and the shared contract suite (`docs/backends.md`). HTTP joins `IoOp` with 7c:
+- I/O types, as planned (HTTP with 7c):
   ```rust
   pub struct HttpRequest { pub method: Method, pub path: String,
                            pub headers: Vec<(String,String)>, pub body: Body }
@@ -479,14 +482,16 @@ shaped by the simple case and Firefly cannot leak into it. With automatic bookin
 - `ParsedReceipt` + user edits → `BookedReceipt` conversion (validates that blocking fields are set).
 - A generic test harness: run any `Flow` against a scripted list of `IoResult`s.
 
-**7b — `JsonLinesBackend`** (module `backends::jsonl`)
+**7b — `JsonLinesBackend`** (module `backends::jsonl`) **(done)**. The booking id is the
+platform's receipt id (the core has no id generator); `list_categories` gives the categories used
+so far, for the LLM to choose from.
 - `book`: one JSON object per line (`BookedReceipt` + generated `BookingId` (UUID/ULID) + schema
   version) via `AppendFile`; if `photo_dir` is set, `WriteBlob` the photo as `<id>.jpg` and store
   the relative path in the record.
 - Capabilities: attachments = `photo_dir.is_some()`, categories = `FreeText`, accounts =
   `FreeText`, duplicate_search = true (reads the file), update = true (append a patch record
   referencing the id; readers apply patches in order), tags = true.
-- Also a `zettel-scan-cli export --csv` that turns the JSONL into CSV (spreadsheet users).
+- Also `zettel-scan-cli export <file>` (done), which prints the JSONL as CSV (spreadsheet users).
 
 **7c — `FireflyBackend`** (module `backends::firefly`)
 - `book` flow:
@@ -512,8 +517,9 @@ shaped by the simple case and Firefly cannot leak into it. With automatic bookin
   WebDAV for photos.
 
 **CLI**
-- `scan <photo> --book --backend <jsonl|firefly> [--dry-run]`: the whole flow from a photo;
-  `--dry-run` prints the I/O operations.
+- `scan <photo> --book [--dry-run] [--confirm]` (done for JSON Lines): the whole flow from a
+  photo to the backend configured in `[backend]`; `--dry-run` prints the writes. A receipt that
+  needs review is booked only with `--confirm` (and `--merchant`/`--category` to correct).
 
 **Done when:** both backends pass the same shared contract test suite (book → find_duplicates
 finds it → update applies) using scripted I/O; Firefly error paths (401, 422 with message surfaced)

@@ -12,7 +12,6 @@ use base64::prelude::{BASE64_STANDARD, Engine as _};
 use clap::{Args, ValueEnum};
 use image::{
     RgbImage,
-    codecs::jpeg::JpegEncoder,
     imageops::{self, FilterType},
 };
 use zettel_scan_core::{
@@ -256,9 +255,6 @@ impl Llm {
     }
 }
 
-/// The JPEG quality of a photo sent to the model.
-const JPEG_QUALITY: u8 = 85;
-
 /// `image` scaled down to at most `megapixels` (never up) as a JPEG `data:` URL.
 pub(crate) fn image_url(image: &RgbImage, megapixels: f32) -> anyhow::Result<String> {
     let (width, height) = image.dimensions();
@@ -267,13 +263,9 @@ pub(crate) fn image_url(image: &RgbImage, megapixels: f32) -> anyhow::Result<Str
     // Rounded down, at least a pixel: the result is in 1..=width (height).
     let side = |length: u32| ((f64::from(length) * scale) as u32).max(1);
     let scaled = imageops::resize(image, side(width), side(height), FilterType::Triangle);
-    let mut jpeg = Vec::new();
-    JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
-        .encode_image(&scaled)
-        .context("encoding the photo as JPEG")?;
     Ok(format!(
         "data:image/jpeg;base64,{}",
-        BASE64_STANDARD.encode(jpeg)
+        BASE64_STANDARD.encode(crate::jpeg(&scaled)?)
     ))
 }
 

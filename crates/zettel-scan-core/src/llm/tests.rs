@@ -17,7 +17,10 @@ fn config() -> LlmConfig {
 }
 
 fn body(request: &HttpRequest) -> &Map<String, Value> {
-    request.body.as_ref().and_then(Value::as_object).unwrap()
+    match &request.body {
+        Body::Json(Value::Object(body)) => body,
+        other => panic!("{other:?}"),
+    }
 }
 
 fn message(request: &HttpRequest, index: usize) -> &str {

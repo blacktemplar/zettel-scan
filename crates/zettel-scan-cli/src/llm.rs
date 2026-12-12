@@ -15,7 +15,7 @@ use image::{
     imageops::{self, FilterType},
 };
 use zettel_scan_core::{
-    http::{HttpRequest, Method},
+    http::HttpRequest,
     llm::{self, AnswerError, LlmAnswer, LlmConfig, OutputMode, Reply, ReplyStream, Usage},
 };
 
@@ -168,18 +168,19 @@ impl LlmArgs {
 
 impl Llm {
     /// What the model reads on the receipt `text`, with its photo if `image_url` is given
-    /// ([`image_url`]).
+    /// ([`image_url`]), choosing among `categories` if any.
     pub(crate) fn read(
         &self,
         text: &str,
         image_url: Option<&str>,
+        categories: &[String],
     ) -> anyhow::Result<Asked<LlmAnswer>> {
         self.ask(&llm::request_with_image(
             &self.config,
             self.api_key.as_deref(),
             text,
             image_url,
-            &[],
+            categories,
         ))
     }
 
@@ -213,17 +214,7 @@ impl Llm {
 
     /// Sends `request` and reads the streamed reply, showing on a terminal how far it got.
     fn send(&self, request: &HttpRequest) -> anyhow::Result<Reply> {
-        let mut builder = match request.method {
-            Method::Get => self.client.get(&request.url),
-            Method::Post => self.client.post(&request.url),
-        };
-        for (name, value) in &request.headers {
-            builder = builder.header(name, value);
-        }
-        if let Some(body) = &request.body {
-            builder = builder.json(body);
-        }
-        let response = builder
+        let response = crate::http::build(&self.client, request, |_| None)?
             .send()
             .with_context(|| format!("sending a request to {}", request.url))?;
         let status = response.status();

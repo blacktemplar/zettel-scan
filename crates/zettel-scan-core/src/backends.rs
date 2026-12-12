@@ -12,6 +12,7 @@ use crate::{
     receipt::{LineItem, ParsedReceipt, PaymentMethod},
 };
 
+pub mod firefly;
 pub mod jsonl;
 
 #[cfg(test)]

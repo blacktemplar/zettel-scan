@@ -35,6 +35,12 @@ repos:
         language: script
         files: (^|/)Cargo\.(toml|lock)$
         pass_filenames: false
+
+      - id: check-firefly-confined
+        name: Firefly is mentioned only in its backend
+        entry: scripts/check-firefly-confined.sh
+        language: script
+        pass_filenames: false
   - repo: https://github.com/DevinR528/cargo-sort
     rev: v2.1.4
     hooks:

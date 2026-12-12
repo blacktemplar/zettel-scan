@@ -651,3 +651,20 @@ cut from the photo, upright, scaled to 1 megapixel (`scan --llm-image 1`), besid
   and the longer prompt); a repeated photo is cached like text (37 s).
 - So: the photo goes with the text where the endpoint is local; the checks keep comparing with
   the OCR text. For a hosted endpoint the photo stays off (it shows more than the text).
+
+## 2026-12-12: Thinking does not pay on a CPU (VERIFY)
+
+qwen3.5:9b with thinking (`reasoning_effort: medium`, Ollama's context raised to 16384), text
+only, on the four receipts it got wrong without thinking:
+
+| receipt | without thinking | with thinking | time, tokens with thinking | with the photo, no thinking |
+|---|---|---|---|---|
+| Hofer 2025-10-27 | payment empty | all right | 26 min, 5500 | all right, 2.4 min |
+| ÖBB 2025-11-29 | total 4.36 | total right, payment cash (not printed) | 64 min, 12480 | the same, 1.9 min |
+| SPAR 2026-06-06 | total 73.51 | total empty | 65 min, 12275 | total right, payment empty, 2.4 min |
+| SPAR 2026-06-29 | debit read as credit (once) | all right | 38 min, 7749 | all right |
+
+- Thinking fixes about as much as the photo does, at 10–30 times the time, and needs a context
+  far beyond Ollama's default. Its errors would be caught too (an empty total goes to review).
+- So thinking stays off; the photo is the cheaper way to more right answers. It may be worth
+  another look on a GPU, where thousands of tokens take seconds.

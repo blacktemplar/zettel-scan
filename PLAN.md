@@ -554,8 +554,11 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
 - **Merchant keys:** what identifies a receipt's merchant besides its name: the QR code's
   register id (one till, so one store), the name as read (normalized: case, punctuation, legal
   forms like `GmbH` or `AG`, and words with digits dropped), and the merchant's VAT id (a whole
-  company; the LLM reads it as printed, a new `vat_id` in its answer, kept only if the OCR text
-  has it). Every booking stores its receipt's keys (`BookedReceipt::merchant_keys`; in Firefly a
+  company): found in the OCR text by its shape (country prefix, digits; separators and an
+  `UID`/`VAT` label around it ignored) and kept only if its check digit holds (Austria and
+  Germany first, **VERIFY** the algorithms; more countries as receipts need them), else the LLM's
+  `vat_id` if it is printed (and valid, for a country with a check). A VAT id failing its check is dropped, not corrected: one
+  check digit lets about one in ten wrong guesses through. Every booking stores its receipt's keys (`BookedReceipt::merchant_keys`; in Firefly a
   line of the notes). So a merchant confirmed or corrected on review is found by the next
   receipt with the same key: the ledger keeps what merchant rules would have.
 - **Resolution** (core, pure, on what the flows read from the ledger), the first that holds:

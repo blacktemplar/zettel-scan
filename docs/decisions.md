@@ -792,8 +792,14 @@ runs.
   nothing.
 - **A merchant found only by similarity goes to review,** as does a new one: a wrong merchant
   brings a wrong history and so a wrong category that would not be flagged.
-- **The VAT id is read by the LLM** (`vat_id`), kept only if printed in the OCR text: no per-country
-  patterns (Austrian `ATU…`, Spanish `CIF B-…`).
+- **VAT ids found in the OCR text, checked by their check digit:** on the first end-to-end test
+  (a Spar receipt, qwen3.5:9b with the photo) the LLM answered no `vat_id` although OCR read
+  `ATU75023957` without error. Nearly every EU VAT id has a check digit (Austria: a weighted digit
+  sum mod 10; Germany: ISO 7064 MOD 11,10; Italy: Luhn; Belgium, Netherlands, France: mod 97 or
+  mod 11), and all 9 Austrian ids of the private receipts pass Austria's. The check detects a
+  misread (any single digit, most swaps) but cannot correct one: trying OCR's usual confusions
+  would let about one in ten wrong candidates through, so a failing id is dropped. The LLM's
+  `vat_id` stays as a fallback for countries without an implemented check, if printed and valid.
 - **The training store goes:** the ledger holds the booked receipts (merchant, category, items in
   the notes), so few-shot examples can come from it.
 - **Open:** how the user's Firefly names its expense accounts (one per merchant, or one per

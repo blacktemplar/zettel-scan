@@ -2,8 +2,9 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    backends::tests::contract,
+    backends::tests::{contract, history_contract},
     flow::{IoOp, IoResult},
+    ledger::Merchant,
     test_support::{BookedBuilder, MemoryFiles, amount, run_scripted},
 };
 
@@ -31,6 +32,67 @@ fn keeps_the_contract() {
     let mut files = MemoryFiles::default();
 
     contract(&backend(), |op| files.perform(op));
+}
+
+#[test]
+fn keeps_the_history_contract() {
+    let mut files = MemoryFiles::default();
+
+    history_contract(&backend(), |op| files.perform(op));
+}
+
+#[test]
+fn gives_a_merchants_newest_bookings_first() {
+    let mut files = MemoryFiles::default();
+    for (id, day, category) in [("a", 3, "Old"), ("b", 9, "New"), ("c", 5, "Mid")] {
+        let receipt = BookedBuilder::new()
+            .receipt_id(id)
+            .date(jiff::civil::date(2026, 12, day).at(12, 0, 0, 0))
+            .category(category)
+            .build();
+        backend()
+            .book(&receipt, None)
+            .run(|op| files.perform(op))
+            .unwrap();
+    }
+    let spar = MerchantRef {
+        id: "SPAR".to_owned(),
+        name: "SPAR".to_owned(),
+    };
+
+    let bookings = backend()
+        .bookings_of(&spar, 2)
+        .run(|op| files.perform(op))
+        .unwrap();
+
+    let categories: Vec<_> = bookings
+        .iter()
+        .map(|booking| booking.category.as_deref())
+        .collect();
+    assert_eq!(categories, [Some("New"), Some("Mid")]);
+}
+
+#[test]
+fn reads_a_booking_written_before_merchant_keys() {
+    let mut line = serde_json::to_value(Line::Booking {
+        schema_version: SCHEMA_VERSION,
+        id: BookingId("r1".to_owned()),
+        receipt: Box::new(BookedBuilder::new().build()),
+        photo: None,
+    })
+    .unwrap();
+    line["receipt"]
+        .as_object_mut()
+        .unwrap()
+        .remove("merchant_keys");
+
+    let bookings = bookings(line.to_string().as_bytes()).unwrap();
+
+    assert_eq!(
+        bookings[0].receipt.merchant,
+        Merchant::New("SPAR".to_owned())
+    );
+    assert!(bookings[0].receipt.merchant_keys.is_empty());
 }
 
 #[test]

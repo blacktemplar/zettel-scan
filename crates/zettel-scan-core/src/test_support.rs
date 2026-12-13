@@ -9,10 +9,12 @@ use crate::{
     backends::{BookedReceipt, ReceiptSource},
     config::AccountRef,
     flow::{Flow, FlowError, IoOp, IoResult},
+    ledger::Merchant,
     ocr::{BBox, OcrFragment, OcrResult, SchemaVersion},
     qr::{QrPayment, QrPaymentMethod, QrReceiptData, QrReceiptKind, ReceiptQrParser},
     receipt::{
-        CardLast4, Field, FieldSource, ParsedReceipt, PaymentMethod, ReceiptInput, VatAmount,
+        CardLast4, Field, FieldSource, ParsedReceipt, PaymentMethod, ReceiptInput, ReviewReason,
+        VatAmount,
     },
 };
 
@@ -299,6 +301,7 @@ impl ParsedBuilder {
     pub(crate) fn new() -> Self {
         ParsedBuilder(ParsedReceipt {
             merchant: Field::none(FieldSource::Llm),
+            merchant_keys: Vec::new(),
             date: Field::none(FieldSource::Llm),
             total: Field::none(FieldSource::Llm),
             currency: "EUR".to_owned(),
@@ -308,6 +311,7 @@ impl ParsedBuilder {
             vat_breakdown: Vec::new(),
             category: Field::none(FieldSource::Llm),
             description: String::new(),
+            ledger: None,
             review_reasons: Vec::new(),
         })
     }
@@ -355,6 +359,11 @@ impl ParsedBuilder {
         self
     }
 
+    pub(crate) fn reason(mut self, reason: ReviewReason) -> Self {
+        self.0.review_reasons.push(reason);
+        self
+    }
+
     pub(crate) fn build(self) -> ParsedReceipt {
         self.0
     }
@@ -372,7 +381,8 @@ impl BookedBuilder {
             amount: amount("12.34"),
             currency: "EUR".to_owned(),
             account: account("cash", "Cash"),
-            merchant: "SPAR".to_owned(),
+            merchant: Merchant::New("SPAR".to_owned()),
+            merchant_keys: Vec::new(),
             category: None,
             description: String::new(),
             line_items: Vec::new(),
@@ -398,6 +408,17 @@ impl BookedBuilder {
 
     pub(crate) fn category(mut self, category: &str) -> Self {
         self.0.category = Some(category.to_owned());
+        self
+    }
+
+    pub(crate) fn merchant(mut self, merchant: Merchant) -> Self {
+        self.0.merchant = merchant;
+        self
+    }
+
+    /// With the key `key` (its text form) too.
+    pub(crate) fn key(mut self, key: &str) -> Self {
+        self.0.merchant_keys.push(key.parse().unwrap());
         self
     }
 

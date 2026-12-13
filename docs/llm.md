@@ -82,3 +82,12 @@ the card's last four digits, a summary of what was bought in a few words, and a 
 which on a CPU costs minutes per receipt. The model copies values as printed; code
 checks them (`PLAN.md` Phase 6b), e.g. derives the total from the amount handed over less the
 change where the total row is unreadable.
+
+With a ledger to book to (`scan --book`), a **second request** may follow (`CHOICE_PROMPT`,
+`choice_request`; `PLAN.md` Phase 8): text only and short (on a laptop CPU with qwen3.5:9b about
+17 s against the first's 2.5 minutes). It shows what the receipt says (the merchant read, its
+top rows, the description, the total), the ledger's merchants it may be with how the user
+categorized their bookings (`19 purchases: Groceries 84%, Household 10%, others 5%`), and the user's
+categories; the answer is one of the merchants (or null) and a category. It is sent only if it
+can change something: the merchant is not certain (no key or name found it), or the first
+request's category is not the merchant's most common.

@@ -4,7 +4,11 @@ use jiff::civil::DateTime;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-use crate::{backends::BookingId, ocr::OcrResult};
+use crate::{
+    backends::BookingId,
+    ledger::{LedgerMatch, MerchantKey},
+    ocr::OcrResult,
+};
 
 /// Everything captured of one receipt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -19,7 +23,11 @@ pub struct ReceiptInput {
 /// What the pipeline extracted from a receipt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParsedReceipt {
+    /// The merchant's name as read.
     pub merchant: Field<String>,
+    /// What identifies the merchant besides its name, most specific first.
+    #[serde(default)]
+    pub merchant_keys: Vec<MerchantKey>,
     pub date: Field<DateTime>,
     pub total: Field<Decimal>,
     /// ISO 4217 code: the receipt's, else the configured one.
@@ -32,6 +40,10 @@ pub struct ParsedReceipt {
     pub vat_breakdown: Vec<VatAmount>,
     pub category: Field<String>,
     pub description: String,
+    /// The merchant in the ledger and its history, once looked up there
+    /// ([`ledger::settle`](crate::ledger::settle)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger: Option<LedgerMatch>,
     /// Why the receipt needs the user's review; empty if it is safe to book automatically.
     pub review_reasons: Vec<ReviewReason>,
 }
@@ -78,7 +90,8 @@ impl<T> Field<T> {
 pub enum FieldSource {
     QrCode,
     Rule,
-    MerchantMap,
+    /// The ledger: the merchant's earlier bookings (with an LLM's choice among them).
+    Ledger,
     UserInput,
     /// The photo's metadata (such as when it was taken).
     Photo,
@@ -170,8 +183,12 @@ pub enum ReviewReason {
     UnknownPayment,
     /// Keywords of more than one payment method were found.
     AmbiguousPayment,
-    /// The merchant is a guess from the receipt's text, not from the merchant map.
+    /// The merchant is the name read; the ledger was not asked.
     MerchantGuess,
+    /// The merchant is the ledger's the LLM chose among those similar to the name read.
+    MerchantSuggested,
+    /// No merchant of the ledger is the receipt's: a new one, named as read.
+    NewMerchant,
     /// No category was found.
     NoCategory,
     /// The category is the LLM's suggestion.
@@ -201,6 +218,8 @@ impl ReviewReason {
             | ReviewReason::UnknownPayment
             | ReviewReason::AmbiguousPayment
             | ReviewReason::NoCategory
+            | ReviewReason::MerchantSuggested
+            | ReviewReason::NewMerchant
             | ReviewReason::TrainingReceipt
             | ReviewReason::CancellationReceipt
             | ReviewReason::PossibleDuplicate { .. } => true,

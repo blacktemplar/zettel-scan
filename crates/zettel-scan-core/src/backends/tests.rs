@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     config::{CardAccount, CardKind},
     flow::{IoOp, IoResult},
+    ledger::{LedgerMatch, MatchedBy, MerchantRef, PastBooking, Shares},
     receipt::CardLast4,
     test_support::{BookedBuilder, ParsedBuilder, account, amount, source},
 };
@@ -29,7 +30,7 @@ fn books_the_parsed_values() {
 
     let booked = book(parsed, &ReceiptEdits::default()).unwrap();
 
-    assert_eq!(booked.merchant, "SPAR");
+    assert_eq!(booked.merchant, Merchant::New("SPAR".to_owned()));
     assert_eq!(booked.date, date(2026, 12, 10).at(14, 30, 0, 0));
     assert_eq!(booked.amount, amount("12.34"));
     assert_eq!(booked.currency, "EUR");
@@ -41,7 +42,7 @@ fn books_the_parsed_values() {
 #[test]
 fn books_the_edits_over_the_parsed_values() {
     let edits = ReceiptEdits {
-        merchant: Some("Spar Dornbirn".to_owned()),
+        merchant: Some(Merchant::New("Spar Dornbirn".to_owned())),
         total: Some(amount("1.00")),
         account: Some(account("giro", "Giro")),
         category: Some("Household".to_owned()),
@@ -50,10 +51,35 @@ fn books_the_edits_over_the_parsed_values() {
 
     let booked = book(ParsedBuilder::complete().category("Food"), &edits).unwrap();
 
-    assert_eq!(booked.merchant, "Spar Dornbirn");
+    assert_eq!(booked.merchant.name(), "Spar Dornbirn");
     assert_eq!(booked.amount, amount("1.00"));
     assert_eq!(booked.account, account("giro", "Giro"));
     assert_eq!(booked.category.as_deref(), Some("Household"));
+}
+
+#[test]
+fn books_the_merchant_found_in_the_ledger() {
+    let mut parsed = ParsedBuilder::complete()
+        .merchant("SPAR-Supermarkt")
+        .description("SPAR-Supermarkt: milk")
+        .payment(PaymentMethod::Cash)
+        .build();
+    let spar = Merchant::Existing(MerchantRef {
+        id: "6".to_owned(),
+        name: "Spar".to_owned(),
+    });
+    parsed.ledger = Some(LedgerMatch {
+        merchant: spar.clone(),
+        by: MatchedBy::Name,
+        shares: Shares::default(),
+        candidates: Vec::new(),
+    });
+
+    let booked =
+        BookedReceipt::new(&parsed, &ReceiptEdits::default(), &config(), source()).unwrap();
+
+    assert_eq!(booked.merchant, spar);
+    assert_eq!(booked.description, "Spar: milk");
 }
 
 #[test]
@@ -63,7 +89,10 @@ fn renames_the_merchant_at_the_start_of_the_description() {
         .description("BIPA Parfumerien GmbH: diapers")
         .payment(PaymentMethod::Cash);
     let edits = ReceiptEdits {
-        merchant: Some("BIPA".to_owned()),
+        merchant: Some(Merchant::Existing(MerchantRef {
+            id: "4".to_owned(),
+            name: "BIPA".to_owned(),
+        })),
         ..ReceiptEdits::default()
     };
 
@@ -213,6 +242,60 @@ pub(crate) fn contract(backend: &dyn LedgerBackend, mut perform: impl FnMut(IoOp
     assert_eq!(run(backend.find_duplicates(&receipt), &mut perform), []);
     let patched = BookedBuilder::new().amount("99.00").build();
     assert_eq!(run(backend.find_duplicates(&patched), &mut perform), [id]);
+}
+
+/// What every backend with [`Capabilities::merchant_history`] must do, run against `backend`
+/// with `perform` doing the I/O: a booked receipt's merchant is listed, and its booking found by
+/// the merchant and by the receipt's keys.
+pub(crate) fn history_contract(
+    backend: &dyn LedgerBackend,
+    mut perform: impl FnMut(IoOp) -> IoResult,
+) {
+    assert!(backend.capabilities().merchant_history);
+    let receipt = BookedBuilder::new()
+        .merchant(Merchant::New("Billa".to_owned()))
+        .key("name: billa markt")
+        .key("vat: ATU13585627")
+        .category("Food")
+        .build();
+    run(backend.book(&receipt, None), &mut perform);
+    let other = BookedBuilder::new()
+        .receipt_id("r2")
+        .merchant(Merchant::New("Spar".to_owned()))
+        .key("name: billa")
+        .build();
+    run(backend.book(&other, None), &mut perform);
+
+    let merchants = run(backend.list_merchants(), &mut perform);
+    let billa = merchants
+        .iter()
+        .find(|merchant| merchant.merchant.name == "Billa")
+        .unwrap()
+        .merchant
+        .clone();
+    let booking = PastBooking {
+        merchant: billa.clone(),
+        category: Some("Food".to_owned()),
+    };
+    assert_eq!(
+        run(backend.bookings_of(&billa, 10), &mut perform),
+        std::slice::from_ref(&booking)
+    );
+    let vat = "vat: ATU13585627".parse().unwrap();
+    assert_eq!(
+        run(backend.bookings_with_key(&vat), &mut perform),
+        std::slice::from_ref(&booking)
+    );
+    // the whole key, not a part of it
+    let name = "name: billa".parse().unwrap();
+    let found = run(backend.bookings_with_key(&name), &mut perform);
+    assert_eq!(
+        found
+            .iter()
+            .map(|booking| booking.merchant.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Spar"]
+    );
 }
 
 fn run<T: 'static>(flow: Flow<T>, perform: &mut impl FnMut(IoOp) -> IoResult) -> T {

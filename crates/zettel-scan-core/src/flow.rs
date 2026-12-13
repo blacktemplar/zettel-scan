@@ -148,6 +148,23 @@ pub fn http(request: HttpRequest) -> Flow<HttpResponse> {
     })
 }
 
+/// Runs `flows` one after the other: their outputs in order; the first failure fails it.
+pub fn sequence<T: Send + 'static>(flows: Vec<Flow<T>>) -> Flow<Vec<T>> {
+    fn rest<T: Send + 'static>(
+        mut flows: std::vec::IntoIter<Flow<T>>,
+        mut outputs: Vec<T>,
+    ) -> Flow<Vec<T>> {
+        match flows.next() {
+            None => Flow::Done(outputs),
+            Some(flow) => flow.and_then(move |output| {
+                outputs.push(output);
+                rest(flows, outputs)
+            }),
+        }
+    }
+    rest(flows.into_iter(), Vec::new())
+}
+
 fn written(op: &'static str) -> impl FnOnce(IoResult) -> Flow<()> + Send {
     move |result| match result {
         IoResult::FileWritten => Flow::Done(()),
@@ -218,6 +235,25 @@ impl std::error::Error for FlowError {}
 mod tests {
     use super::*;
     use crate::test_support::run_scripted;
+
+    #[test]
+    fn runs_a_sequence_in_order() {
+        let flows = ["a", "b"]
+            .into_iter()
+            .map(|path| read_file(path.to_owned()).map(Option::unwrap_or_default))
+            .collect();
+
+        let (ops, outputs) = run_scripted(
+            sequence(flows),
+            [
+                IoResult::FileContents(b"1".to_vec()),
+                IoResult::FileContents(b"2".to_vec()),
+            ],
+        );
+
+        assert_eq!(ops.len(), 2);
+        assert_eq!(outputs, Ok(vec![b"1".to_vec(), b"2".to_vec()]));
+    }
 
     #[test]
     fn continues_with_the_result_of_each_operation() {

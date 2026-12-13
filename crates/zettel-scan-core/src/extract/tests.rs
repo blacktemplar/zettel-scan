@@ -2,7 +2,7 @@ use jiff::civil::date;
 
 use super::*;
 use crate::{
-    config::{AccountRef, CardAccount, CardKind, MerchantPattern},
+    config::{AccountRef, CardAccount, CardKind},
     llm::ItemAnswer,
     receipt::VatAmount,
     test_support::{FakeQrParser, QrBuilder, ReceiptBuilder, amount as dec},
@@ -44,15 +44,6 @@ impl Extract {
             CardLast4::new(digits).unwrap(),
             CardAccount { kind, account },
         );
-        self
-    }
-
-    fn rule(mut self, pattern: &str, merchant: &str, category: Option<&str>) -> Self {
-        self.config.merchant_map.push(MerchantRule {
-            key: MerchantKey::Pattern(MerchantPattern::new(pattern).unwrap()),
-            merchant: merchant.to_owned(),
-            category: category.map(str::to_owned),
-        });
         self
     }
 
@@ -391,46 +382,70 @@ fn flags_cash_against_a_non_cash_qr_payment() {
     assert!(has(&receipt, &ReviewReason::AmbiguousPayment));
 }
 
-#[test]
-fn names_the_merchant_by_a_rule_with_its_category() {
-    let receipt = Extract::new()
-        .rule("spar", "SPAR", Some("Groceries"))
-        .answer(|a| {
-            a.merchant = text("SPAR-Supermarkt Meusburger");
-            a.category = text("Drugstore");
-        })
-        .run(ReceiptBuilder::new().line("SPAR"));
-
-    assert_eq!(receipt.merchant.value.as_deref(), Some("SPAR"));
-    assert_eq!(receipt.category.value.as_deref(), Some("Groceries"));
-    assert!(!has(&receipt, &ReviewReason::MerchantGuess));
-    assert!(!has(&receipt, &ReviewReason::CategorySuggested));
+/// The text forms of `receipt`'s merchant keys.
+fn keys(receipt: &ParsedReceipt) -> Vec<String> {
+    receipt
+        .merchant_keys
+        .iter()
+        .map(ToString::to_string)
+        .collect()
 }
 
 #[test]
-fn names_the_merchant_by_the_register_id_of_the_qr_code() {
-    let mut extract = Extract::new()
+fn keys_the_merchant_by_register_id_name_and_printed_vat_id() {
+    let receipt = Extract::new()
         .qr(QrBuilder::new().register_id("KASSE-1"))
-        .answer(|a| a.merchant = text("Baeckerei"));
-    extract.config.merchant_map.push(MerchantRule {
-        key: MerchantKey::RegisterId("KASSE-1".to_owned()),
-        merchant: "Bäckerei Kornfeld".to_owned(),
-        category: None,
-    });
+        .answer(|a| a.merchant = text("SPAR-Supermarkt Muster GmbH"))
+        .run(
+            ReceiptBuilder::new()
+                .qr("qr")
+                .line("SPAR")
+                .line("UID: ATU 13585627"),
+        );
 
-    let receipt = extract.run(ReceiptBuilder::new().qr("qr"));
+    assert_eq!(
+        keys(&receipt),
+        [
+            "register: KASSE-1",
+            "name: spar supermarkt muster",
+            "vat: ATU13585627"
+        ]
+    );
+}
 
-    assert_eq!(receipt.merchant.value.as_deref(), Some("Bäckerei Kornfeld"));
-    assert_eq!(receipt.merchant.source, FieldSource::MerchantMap);
+#[test]
+fn keys_by_the_llms_vat_id_only_if_printed_and_none_was_found() {
+    let printed = Extract::new()
+        .answer(|a| a.vat_id = text("ESB-12345678"))
+        .run(ReceiptBuilder::new().line("CIF B12345678"));
+    let not_printed = Extract::new()
+        .answer(|a| a.vat_id = text("ESB12345678"))
+        .run(ReceiptBuilder::new().line("CIF B12345679"));
+    let found_too = Extract::new()
+        .answer(|a| a.vat_id = text("ESB12345678"))
+        .run(ReceiptBuilder::new().line("ESB12345678 ATU13585627"));
+
+    assert_eq!(keys(&printed), ["vat: ESB12345678"]);
+    assert!(keys(&not_printed).is_empty());
+    assert_eq!(keys(&found_too), ["vat: ATU13585627"]);
+}
+
+#[test]
+fn keys_no_vat_id_whose_check_fails() {
+    let receipt = Extract::new()
+        .answer(|a| a.vat_id = text("ATU13585626"))
+        .run(ReceiptBuilder::new().line("ATU13585626"));
+
+    assert!(keys(&receipt).is_empty());
 }
 
 #[test]
 fn takes_the_llm_merchant_as_a_guess() {
     let receipt = Extract::new()
-        .answer(|a| a.merchant = text("  Gasthof   Traube "))
+        .answer(|a| a.merchant = text("  Gasthof   Linde "))
         .run(ReceiptBuilder::new());
 
-    assert_eq!(receipt.merchant.value.as_deref(), Some("Gasthof Traube"));
+    assert_eq!(receipt.merchant.value.as_deref(), Some("Gasthof Linde"));
     assert!(has(&receipt, &ReviewReason::MerchantGuess));
 }
 

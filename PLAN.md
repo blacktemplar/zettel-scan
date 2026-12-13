@@ -539,6 +539,8 @@ are tested; generated Firefly requests are snapshot-tested; `scan --book --backe
 photo appends the receipt to a JSONL file.
 
 ### Phase 8 — Merchants and categories from the ledger
+**(Done:** `docs/decisions.md`, 2026-12-13: built, and measured with `eval` on a fake ledger.**)**
+
 A receipt's category comes from the ledger's history: how the user categorized earlier bookings
 at the same merchant, also those booked before zettel-scan (by hand, by a bank import). Its
 shares (Groceries 80%, Household 10%, Drugstore 5%, others 5%) go to the LLM, which picks the
@@ -563,7 +565,7 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
   receipt with the same key: the ledger keeps what merchant rules would have.
 - **Keys on merchants too, written by hand:** for a merchant's first receipt, or a name no measure
   of text links to it (a franchisee's company), the user can give a merchant keys of its own:
-  lines `zettel-scan name: XY Gastronomie GmbH`, `zettel-scan vat: ATU75023957` in its notes
+  lines `zettel-scan name: XY Gastronomie GmbH`, `zettel-scan vat: ATU13585627` in its notes
   (Firefly: the expense account's notes, which the account list returns, so no extra request).
   `MerchantRef` gets `keys`; resolution step 1 counts a merchant's own keys like its bookings'.
   A backend without merchant objects (JSON Lines) would need a configuration section instead,
@@ -581,11 +583,11 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
      The second request (below) picks one of them or none; the pick goes to review
      (`MerchantSuggested`, blocking), none is a new merchant named as read, to review
      (`NewMerchant`, blocking). Similarity only finds candidates; whether `SPAR-Supermarkt
-     Sabrina Meusburger` is `Spar` or `Interspar`, or a franchisee's company a brand, is the
+     Anna Muster` is `Spar` or `Interspar`, or a franchisee's company a brand, is the
      LLM's judgement.
 - **Choosing the candidates, ideation first:** before building step 3, compare ways to gather
-  candidates on the private receipts' names (as the LLM read them) against the dummy ledger
-  and the user's merchant names, and record the result in `docs/decisions.md`. The measure: is
+  candidates on the private receipts' names (as the LLM read them) against the fake ledger of
+  `eval` (below), and record the result in `docs/decisions.md`. The measure: is
   the right merchant among the candidates (recall matters more than order; a wrong candidate
   only costs prompt tokens), and how many are there. Ideas: normalization (case, accents,
   legal forms, words with digits, city names); shared words, also inside longer ones
@@ -619,9 +621,16 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
     search of the notes; **VERIFY** both against the API, and that the search finds a key).
   - Without the capability every merchant is the name read and every category the LLM's
     suggestion, to review.
-- **Eval:** a snapshot of the user's ledger (merchants, their bookings' categories and keys) in
-  `fixtures/private/ledger.json`, so that `eval` scores merchant and category without the
-  backend; the expected values gain the ledger's merchant and category.
+- **Eval on a fake ledger, never the user's:** development and tests need no real ledger (the
+  user tests on theirs by hand). A hand-written ledger in the JSON Lines format,
+  `fixtures/private/ledger.jsonl` (private: its merchants tell where the user shops), with
+  merchants for the private receipts' shops named the ways real ledgers name them (by hand, by a
+  bank import, one chain as several merchants), with category histories, and some shops left
+  out (new merchants); names written as a user would, not as the LLM reads the receipts.
+  `eval` resolves through the JSON Lines backend over it, with the second request recorded like
+  the first; the expected values gain the ledger's merchant (or new) and category. The dummy
+  Firefly (seeded from `scripts/seed-firefly-dev.py`, generic chains only) is for testing the
+  Firefly backend.
 - **CLI:** `scan --book` prints the merchant and how it was found (key, name, the LLM's pick), the
   shares and the category; `--merchant` names an existing merchant or a new one.
 
@@ -630,8 +639,8 @@ a VAT id booked under two merchants decides nothing; a misread name puts the rig
 among the candidates, and the LLM's pick goes to review; a receipt without keys is resolved by
 its name; a category with a share under 5%, and one of a merchant without history, go
 to review, one at 10% does not; a first category that is the merchant's most common one needs
-no second request. `eval` scores merchant and category on the private photos with
-the snapshot of the user's ledger.
+no second request. `eval` scores merchant and category on the private photos with the fake
+ledger.
 
 ### Phase 9 — Server (`zettel-scan-server`)
 - **Upload:** `POST` a photo (authenticated by a token); answers at once with a receipt id.

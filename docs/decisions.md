@@ -810,7 +810,7 @@ runs.
   brings a wrong history and so a wrong category that would not be flagged.
 - **VAT ids found in the OCR text, checked by their check digit:** on the first end-to-end test
   (a Spar receipt, qwen3.5:9b with the photo) the LLM answered no `vat_id` although OCR read
-  `ATU75023957` without error. Nearly every EU VAT id has a check digit (Austria: a weighted digit
+  the merchant's VAT id without error. Nearly every EU VAT id has a check digit (Austria: a weighted digit
   sum mod 10; Germany: ISO 7064 MOD 11,10; Italy: Luhn; Belgium, Netherlands, France: mod 97 or
   mod 11), and all 9 Austrian ids of the private receipts pass Austria's. The check detects a
   misread (any single digit, most swaps) but cannot correct one: trying OCR's usual confusions
@@ -821,3 +821,78 @@ runs.
 - **Open:** how the user's Firefly names its expense accounts (one per merchant, or one per
   bank-import string and store), which decides how hard resolution step 3 has to work; the
   Firefly endpoints and the notes search (**VERIFY**).
+
+## 2026-12-13: Merchants and categories from the ledger, built (Phase 8; VERIFY results)
+
+- **Firefly, checked on the dev container's dummy 6.7.17:** `GET /accounts?type=expense` gives the
+  expense accounts with their `notes`; `GET /accounts/{id}/transactions?type=withdrawal&limit=N`
+  gives the newest first, each split with `destination_id`, `destination_name`, `category_name`
+  and `notes`; `notes_contains:"..."` in the search finds a phrase anywhere in the notes (so
+  `name: spar` also finds `name: spar supermarkt`, and only bookings with the whole line count).
+  The account search does not look into notes, which nothing needs.
+- **Keys in the notes** as lines `zettel-scan <key>`: a key's text form (`register: ..`,
+  `name: ..`, `vat: ..`) is also its JSON, so JSON Lines stores the same. A key that cannot be
+  searched as a phrase (with `"`) finds nothing.
+- **A booking goes to an existing merchant by id** (Firefly: `destination_id`), so that a rename
+  of the name read cannot create a second expense account; a new one by name. `--merchant NAME`
+  takes the ledger's merchant of that name, ignoring case.
+- **VAT ids:** Austria and Germany checked (algorithms checked against python-stdnum's examples
+  and the 9 Austrian ids of the private receipts); other countries by shape only, from the LLM,
+  if their number is printed: receipts print the national number without the country prefix
+  (Spain: `CIF B12345678` for `ESB12345678`).
+- **`merchant_map` is gone**; a configuration with it is refused (not ignored), so that a user
+  notices. `FieldSource::MerchantMap` became `Ledger`; new blocking reasons `MerchantSuggested`,
+  `NewMerchant`; `MerchantGuess` (informational) now means the ledger was not asked.
+- **Candidates by a baseline measure:** the higher of shared words (also inside longer ones, from
+  4 characters) and trigram Dice, at least 0.25, at most 10. The ideation the plan asks for
+  compares others with `eval` once it has its fake ledger.
+- **If the second request fails** the receipt is settled without it: an uncertain merchant is
+  then new, to review; a certain one keeps the first request's category, checked as usual.
+- **End to end** (the Spar receipt, qwen3.5:9b with the photo, the dummy ledger): the LLM read
+  the franchisee's name (`SPAR-Supermarkt Anna Muster`) and again no VAT id, which the
+  OCR text gave. Candidates Interspar, Spar, dm (`markt` in `supermarkt`); the
+  second request (17 s, 372 + 20 tokens) chose Spar and Groceries, to review once. Booked, its
+  keys in the notes; the same photo again found Spar by the name read, sent no second request
+  and needed no review but for the duplicate it was.
+- **Development and tests on fake ledgers only** (the user's call): no snapshot of the user's
+  ledger, as the plan had it. `eval` gets a hand-written fake ledger in `fixtures/private/`
+  (private, since the private receipts' shops tell where the user shops) shaped like real ones
+  (clean names, bank-import names, one chain as several merchants, merchants without
+  categories, shops missing); the dummy Firefly tests the Firefly backend. The risk, names that
+  flatter the matching, is met by naming merchants as a user or bank would, and by the user's
+  manual tests on their own ledger.
+
+## 2026-12-13: `eval` on a fake ledger; choosing the candidates (Phase 8)
+
+- **`eval` settles with a fake ledger:** next to a `ledger.jsonl` (`fixtures/private/`: 138
+  bookings, 15 merchants named as users and bank imports name them, one chain as three
+  merchants; three of the receipts' shops left out), each parse is settled as `scan --book`
+  does. The second request's answers are recorded per answer set and mode in `llm-choice/`, with
+  the question, and asked again with `--llm-model` when the question changes. New columns:
+  the ledger's merchant and the category; the summary counts the second requests and how often
+  an uncertain merchant had the right one among its candidates.
+- **Choosing the candidates, ideation:** measured in a prototype on the 30 names the recorded
+  answers read (with no keys: the path without a QR code or VAT id), against the fake ledger and
+  against it with 80 generic merchants added. The baseline (shared words or trigram Dice, at
+  least 0.25, at most 10) missed two: `OBB` (OCR without the umlaut's dots, ledger `ÖBB-..`) and
+  a petrol station's franchisee company (the known gap, only keys cover it). **Accents are now dropped
+  in the normalized name** (a table of our own; `unicode-normalization`/`deunicode` would add a
+  crate for the same); `OBB Personenverkehr AG` is then found by its name. Folding umlauts to
+  `ae`/`oe`/`ue` did not help (OCR drops the dots). Jaro-Winkler per word missed 5. With 95
+  merchants the baseline brought 5.4 candidates on average, 4.4 at a threshold of 0.35 with
+  nothing missed; 0.25 stays, since recall matters more than prompt tokens. So no crate.
+- **The second request now says how many purchases the shares are of** (`33 purchases:
+  Groceries 90%, ..`), and the prompt prefers the merchant bought from more often among equally
+  fitting ones: of 40 questions about Spar receipts (4 answer sets, 5 receipts, 2 modes) the
+  model picked `SPAR Gourmet` (2 bookings, Groceries 100%) over `Spar` (33) in 14 before, 6
+  after (2 none). Single samples at the model's default temperature: the same question got
+  different answers in the two modes.
+- **Result** (qwen3.5:9b, its first request offered the ledger's categories; 17 receipts, with
+  and without QR codes): the ledger's merchant right in 33 of 34 parses, the category in 34 of
+  34; the right merchant was among the candidates whenever the merchant was uncertain (10 of
+  10 per mode, 2.0 candidates); the second request ran for 11 of 17 receipts and changed the
+  category once. Nothing wrong would have been booked: every miss went to review. The price is
+  review: a merchant picked among candidates is always reviewed (10 of 13 otherwise right
+  receipts went to review), once per name, since the name read is then a key.
+- **An expected value corrected:** the dm receipt (food pouches, chocolate) is Groceries, as the
+  model said, not dm's usual Drugstore: what was bought decides.

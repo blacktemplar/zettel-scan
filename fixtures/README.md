@@ -19,7 +19,7 @@ fixtures from real receipts go in `private/` (gitignored, same layout), which
   ```json
   {
     "input": {
-      "config": { "card_last4_map": {}, "merchant_map": [] },
+      "config": { "card_last4_map": {} },
       "today": "2026-12-10",
       "qr_payloads": [],
       "captured_at": "2026-12-09T07:48:03"
@@ -28,7 +28,8 @@ fixtures from real receipts go in `private/` (gitignored, same layout), which
       "merchant": "Bäckerei Kornfeld",
       "date": "2026-12-09T07:48:03",
       "total": "6.90",
-      "payment": "cash"
+      "payment": "cash",
+      "ledger": { "merchant": "Kornfeld", "category": "Groceries" }
     }
   }
   ```
@@ -36,7 +37,16 @@ fixtures from real receipts go in `private/` (gitignored, same layout), which
   `config` is a `Config` (each of its fields may be left out); `today` is the date
   the receipt is parsed on, so that the result does not depend on when the tests run;
   `captured_at` may be `null`. `merchant`, `date` and `total` are `null` where the receipt has
-  none; `payment` is `cash`, `debit_card`, `credit_card` or `unknown`.
+  none; `payment` is `cash`, `debit_card`, `credit_card` or `unknown`. `ledger` (optional) is
+  what the fake ledger next to the fixture gives: its merchant's name (`null`: a new one) and the
+  category.
+- `ledger.jsonl` (`private/` only, since its merchants tell where the user shops): a fake ledger
+  in the JSON Lines backend's format, written by hand, never a real one: merchants named as a
+  user or a bank import names them, with category histories, and some shops left out (new
+  merchants).
+- `llm-choice/<name>.<model>.<mode>.json`: the recorded second request (`docs/llm.md`) of a
+  parse settled with `ledger.jsonl`: the model asked, the question and its answer. `eval
+  --llm-model <model>` asks and records those missing, or whose question changed.
 
 `zettel-scan-cli eval` runs every recorded LLM answer of a fixture with a `paddle` OCR result
 (the private ones included) through `extract`, as the engine `paddle+<model>`, once with the
@@ -47,8 +57,15 @@ as right if the expected name's words are in the extracted one (`HOFER` in `HOFE
 as OCR reads them). The `synthetic` fixtures, made for the rule extraction that the LLM
 replaced, have no recorded answers; they remain examples of OCR results.
 
+Next to a `ledger.jsonl`, each parse is settled with it as `scan --book` does (the second request's
+answer read from `llm-choice/`; one neither recorded nor asked shows as `choice unasked`), and
+the ledger's merchant (column `ledger`) and the category are checked; the summary counts the
+second requests and how many changed the first request's category, and for the parses whose
+merchant was uncertain, how often the expected one was among the candidates (and how many there
+were on average).
+
 A wrong field counts as **caught** (`?`) if a blocking review reason sends the receipt to review,
-else as **booked** (`✗`): the summary gives right/caught/booked per field. The category's reasons
-do not count, since the fixtures have no merchant rules. Each row lists the reasons that send the
+else as **booked** (`✗`): the summary gives right/caught/booked per field. Without a ledger the
+category's reasons do not count, since a ledger would settle it. Each row lists the reasons that send the
 receipt to review; a receipt with every field (but the items) right that goes to review all the
 same is a **false alarm**, counted per engine in the summary.

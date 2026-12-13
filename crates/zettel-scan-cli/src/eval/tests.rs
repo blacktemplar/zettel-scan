@@ -1,7 +1,10 @@
 use std::str::FromStr;
 
 use jiff::civil::date;
-use zettel_scan_core::receipt::{Field, FieldSource, LineItem};
+use zettel_scan_core::{
+    ledger::{LedgerMatch, MatchedBy, MerchantRef},
+    receipt::{Field, FieldSource, LineItem},
+};
 
 use super::*;
 
@@ -17,7 +20,8 @@ fn field<T>(value: Option<T>) -> Field<T> {
     }
 }
 
-/// Builds the expected [`Fields`]: by default `SHOP`, 2026-02-25 09:40, 9.00, cash.
+/// Builds the expected [`Fields`]: by default `SHOP`, 2026-02-25 09:40, 9.00, cash, the ledger
+/// not checked.
 struct ExpectedBuilder(Fields);
 
 impl ExpectedBuilder {
@@ -27,6 +31,7 @@ impl ExpectedBuilder {
             date: Some(date(2026, 2, 25).at(9, 40, 0, 0)),
             total: Some(amount("9.00")),
             payment: PaymentMethod::Cash,
+            ledger: None,
         })
     }
 
@@ -34,10 +39,19 @@ impl ExpectedBuilder {
         self.0.merchant = merchant.map(str::to_owned);
         self
     }
+
+    /// The ledger's merchant (`None`: a new one) and category expected.
+    fn ledger(mut self, merchant: Option<&str>, category: &str) -> Self {
+        self.0.ledger = Some(LedgerFields {
+            merchant: merchant.map(str::to_owned),
+            category: Some(category.to_owned()),
+        });
+        self
+    }
 }
 
 /// Builds a [`ParsedReceipt`] that [`ExpectedBuilder`]'s defaults match: `SHOP`,
-/// 2026-02-25 09:40:00, 9.00, cash, the items `A` 4.00 and `B` 5.00.
+/// 2026-02-25 09:40:00, 9.00, cash, the items `A` 4.00 and `B` 5.00; not settled with a ledger.
 struct ParsedBuilder(ParsedReceipt);
 
 impl ParsedBuilder {
@@ -48,6 +62,7 @@ impl ParsedBuilder {
         };
         ParsedBuilder(ParsedReceipt {
             merchant: field(Some("SHOP".to_owned())),
+            merchant_keys: Vec::new(),
             date: field(Some(date(2026, 2, 25).at(9, 40, 0, 0))),
             total: field(Some(amount("9.00"))),
             currency: "EUR".to_owned(),
@@ -57,6 +72,7 @@ impl ParsedBuilder {
             vat_breakdown: Vec::new(),
             category: field(None),
             description: String::new(),
+            ledger: None,
             review_reasons: Vec::new(),
         })
     }
@@ -86,6 +102,40 @@ impl ParsedBuilder {
         self
     }
 
+    /// Settled with a ledger: `merchant` (`None`: a new one), `category`.
+    fn ledger(mut self, merchant: Option<&str>, category: &str) -> Self {
+        let merchant = match merchant {
+            Some(name) => Merchant::Existing(MerchantRef {
+                id: name.to_owned(),
+                name: name.to_owned(),
+            }),
+            None => Merchant::New("SHOP".to_owned()),
+        };
+        self.0.ledger = Some(LedgerMatch {
+            merchant,
+            by: MatchedBy::Name,
+            shares: Default::default(),
+            candidates: Vec::new(),
+        });
+        self.0.category = field(Some(category.to_owned()));
+        self
+    }
+
+    /// Settled with a merchant the second request picked among `names` (call after `ledger`).
+    fn candidates(mut self, names: &[&str]) -> Self {
+        if let Some(settled) = &mut self.0.ledger {
+            settled.by = MatchedBy::Llm;
+            settled.candidates = names
+                .iter()
+                .map(|name| MerchantRef {
+                    id: (*name).to_owned(),
+                    name: (*name).to_owned(),
+                })
+                .collect();
+        }
+        self
+    }
+
     fn items(mut self, amounts: &[&str]) -> Self {
         self.0.line_items = amounts
             .iter()
@@ -98,10 +148,11 @@ impl ParsedBuilder {
     }
 }
 
-/// The outcome of `field` (one of [`FIELDS`]).
+/// The outcome of `field` (one of [`FIELDS`]), settled with a ledger if `parsed` was.
 fn outcome(expected: ExpectedBuilder, parsed: ParsedBuilder, field: &str) -> Outcome {
     let index = FIELDS.iter().position(|name| *name == field).unwrap();
-    check(&expected.0, &parsed.0)[index].clone()
+    let with_ledger = parsed.0.ledger.is_some();
+    check(&expected.0, &parsed.0, with_ledger)[index].clone()
 }
 
 /// A wrong value of a receipt that is booked (needs no review).
@@ -111,9 +162,17 @@ fn wrong(got: &str) -> Outcome {
 
 #[test]
 fn a_matching_parse_is_right_in_every_field() {
-    let outcomes = check(&ExpectedBuilder::new().0, &ParsedBuilder::new().0);
+    let outcomes = check(&ExpectedBuilder::new().0, &ParsedBuilder::new().0, false);
 
-    assert_eq!(outcomes, [(); FIELDS.len()].map(|()| Outcome::Right));
+    let ledger = ["ledger", "category"];
+    for (field, outcome) in FIELDS.iter().zip(outcomes) {
+        let expected = if ledger.contains(field) {
+            Outcome::Unchecked
+        } else {
+            Outcome::Right
+        };
+        assert_eq!(outcome, expected, "{field}");
+    }
 }
 
 #[test]
@@ -232,4 +291,92 @@ fn a_missing_category_alone_catches_nothing() {
         ),
         wrong("4.36")
     );
+}
+
+#[test]
+fn checks_the_ledgers_merchant_and_category() {
+    let expected = || ExpectedBuilder::new().ledger(Some("Spar"), "Groceries");
+    let parsed = ParsedBuilder::new;
+
+    assert_eq!(
+        outcome(
+            expected(),
+            parsed().ledger(Some("Spar"), "Groceries"),
+            "ledger"
+        ),
+        Outcome::Right
+    );
+    assert_eq!(
+        outcome(
+            expected(),
+            parsed().ledger(Some("Interspar"), "Groceries"),
+            "ledger"
+        ),
+        wrong("Interspar")
+    );
+    assert_eq!(
+        outcome(expected(), parsed().ledger(None, "Groceries"), "ledger"),
+        wrong("new")
+    );
+    assert_eq!(
+        outcome(
+            expected(),
+            parsed().ledger(Some("Spar"), "Household"),
+            "category"
+        ),
+        wrong("Household")
+    );
+}
+
+#[test]
+fn a_new_merchant_is_right_if_none_of_the_ledger_is_expected() {
+    assert_eq!(
+        outcome(
+            ExpectedBuilder::new().ledger(None, "Groceries"),
+            ParsedBuilder::new().ledger(None, "Groceries"),
+            "ledger"
+        ),
+        Outcome::Right
+    );
+}
+
+#[test]
+fn the_ledger_is_unchecked_unless_settled_with_one() {
+    assert_eq!(
+        outcome(
+            ExpectedBuilder::new().ledger(Some("Spar"), "Groceries"),
+            ParsedBuilder::new(),
+            "ledger"
+        ),
+        Outcome::Unchecked
+    );
+}
+
+#[test]
+fn settled_with_a_ledger_a_missing_category_catches() {
+    assert_eq!(
+        outcome(
+            ExpectedBuilder::new().ledger(Some("SHOP"), "Groceries"),
+            ParsedBuilder::new()
+                .ledger(Some("SHOP"), "Groceries")
+                .total("4.36")
+                .review(ReviewReason::NoCategory),
+            "total"
+        ),
+        Outcome::Caught("4.36".to_owned())
+    );
+}
+
+#[test]
+fn counts_whether_an_uncertain_merchant_was_among_the_candidates() {
+    let expected = ExpectedBuilder::new().ledger(Some("Spar"), "Groceries");
+    let of = |parsed: ParsedBuilder| Candidates::of(&expected.0, &parsed.0);
+    let settled = || ParsedBuilder::new().ledger(Some("Spar"), "Groceries");
+
+    let found = of(settled().candidates(&["Interspar", "Spar"])).unwrap();
+    let missed = of(settled().candidates(&["Interspar"])).unwrap();
+
+    assert_eq!((found.found, found.candidates), (1, 2));
+    assert_eq!((missed.found, missed.candidates), (0, 1));
+    assert!(of(settled()).is_none(), "certain: no candidates to count");
 }

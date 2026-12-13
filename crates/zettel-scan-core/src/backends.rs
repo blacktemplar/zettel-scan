@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     config::{AccountRef, Config},
     flow::{BlobRef, Flow},
+    ledger::{LedgerMerchant, Merchant, MerchantKey, MerchantRef, PastBooking},
     receipt::{LineItem, ParsedReceipt, PaymentMethod},
 };
 
@@ -44,6 +45,19 @@ pub trait LedgerBackend {
 
     /// Changes a booking.
     fn update(&self, id: &BookingId, patch: &ReceiptPatch) -> Flow<()>;
+
+    /// The ledger's merchants, with the keys the user gave them; empty unless
+    /// [`Capabilities::merchant_history`].
+    fn list_merchants(&self) -> Flow<Vec<LedgerMerchant>>;
+
+    /// The newest `limit` bookings of `merchant` (by date), newest first; empty unless
+    /// [`Capabilities::merchant_history`].
+    fn bookings_of(&self, merchant: &MerchantRef, limit: u32) -> Flow<Vec<PastBooking>>;
+
+    /// Bookings of receipts with the key `key` ([`BookedReceipt::merchant_keys`]), at least
+    /// one of each merchant they are booked to, if any; empty unless
+    /// [`Capabilities::merchant_history`].
+    fn bookings_with_key(&self, key: &MerchantKey) -> Flow<Vec<PastBooking>>;
 }
 
 /// What a [`LedgerBackend`] supports.
@@ -59,6 +73,9 @@ pub struct Capabilities {
     pub update: bool,
     /// It stores a booking's tags.
     pub tags: bool,
+    /// It lists its merchants and their bookings ([`LedgerBackend::list_merchants`],
+    /// [`LedgerBackend::bookings_of`], [`LedgerBackend::bookings_with_key`]).
+    pub merchant_history: bool,
 }
 
 /// Which categories a [`LedgerBackend`] takes.
@@ -102,7 +119,11 @@ pub struct BookedReceipt {
     pub currency: String,
     /// The account paid from.
     pub account: AccountRef,
-    pub merchant: String,
+    pub merchant: Merchant,
+    /// What identifies the receipt's merchant, stored so that later receipts with these keys
+    /// find the merchant it is booked to.
+    #[serde(default)]
+    pub merchant_keys: Vec<MerchantKey>,
     pub category: Option<String>,
     pub description: String,
     pub line_items: Vec<LineItem>,
@@ -129,7 +150,7 @@ pub struct ReceiptSource {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ReceiptEdits {
-    pub merchant: Option<String>,
+    pub merchant: Option<Merchant>,
     pub date: Option<DateTime>,
     pub total: Option<Decimal>,
     pub payment: Option<PaymentMethod>,
@@ -171,7 +192,9 @@ impl BookedReceipt {
     /// The booking of `parsed` with `edits` over it. The account is the edited one, else the
     /// card's (if paid by card and the card is in [`Config::card_last4_map`]), else the payment
     /// method's ([`Config::accounts`]). An edited merchant replaces the one read at the start of
-    /// the description. Tagged with [`Config::tag`] unless it is empty.
+    /// the description. The merchant is the edited one, else the one found in the ledger
+    /// ([`ParsedReceipt::ledger`]), else a new one named as read. Tagged with [`Config::tag`]
+    /// unless it is empty.
     ///
     /// Review reasons are not checked: whether a receipt may be booked is the caller's decision.
     ///
@@ -187,7 +210,8 @@ impl BookedReceipt {
         let merchant = edits
             .merchant
             .clone()
-            .or_else(|| parsed.merchant.value.clone())
+            .or_else(|| parsed.ledger.as_ref().map(|ledger| ledger.merchant.clone()))
+            .or_else(|| parsed.merchant.value.clone().map(Merchant::New))
             .ok_or(NotBookable::NoMerchant)?;
         let date = edits
             .date
@@ -203,7 +227,7 @@ impl BookedReceipt {
         };
         let description = match &edits.description {
             Some(description) => description.clone(),
-            None => renamed(parsed, &merchant),
+            None => renamed(parsed, merchant.name()),
         };
         Ok(BookedReceipt {
             date,
@@ -211,6 +235,7 @@ impl BookedReceipt {
             currency: parsed.currency.clone(),
             account,
             merchant,
+            merchant_keys: parsed.merchant_keys.clone(),
             category: edits
                 .category
                 .clone()
@@ -292,7 +317,7 @@ pub struct ReceiptPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<AccountRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub merchant: Option<String>,
+    pub merchant: Option<Merchant>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

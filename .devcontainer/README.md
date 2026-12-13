@@ -62,6 +62,25 @@ default, which the containers can't reach; have it listen on the Docker bridge a
 `OLLAMA_HOST=0.0.0.0:11434` (`systemctl edit ollama`: `[Service]` `Environment=...`), and keep port
 11434 closed to the LAN in the host's firewall. Then restart the proxy.
 
+## The dummy Firefly III
+
+To develop and test the Firefly backend, the containers include a Firefly III of the version the
+user runs, with no data but test data, at `http://firefly:8080` (`$FIREFLY_DEV_URL`). Never the
+user's own instance: they test on that by hand.
+
+- `firefly` keeps its SQLite database, OAuth keys and logs in the volume `firefly-storage`, one per
+  checkout. It is on the internal network only, so it reaches nothing and nothing outside reaches
+  it, not even the host's browser.
+- `firefly-init` runs once `firefly` is up (its first start takes a minute or two):
+  `firefly/token.php` creates the user (`dev@zettel-scan.invalid`, no password anyone knows) if
+  there is none, and a new personal access token on every start, which the container reads from
+  `/run/firefly/token` (`$FIREFLY_DEV_TOKEN_FILE`). Without the file, see
+  `docker logs zettel-scan-<hash>-firefly-init-1` and `-firefly-1`.
+- `scripts/seed-firefly-dev.py` fills it with test data through the API (asset accounts, merchants
+  with histories of categories), once per instance.
+- To start over, remove the containers and the volume (`docker volume rm
+  zettel-scan-<hash>_firefly-storage`), and open the project again.
+
 ## What it protects
 
 Claude can do anything the user `dev` can do in the container. What it cannot do:
@@ -113,6 +132,8 @@ Claude can do anything the user `dev` can do in the container. What it cannot do
 - **claude.ai connectors** (Gmail, Drive, ...) would be a way out the proxy cannot see, since they
   run through Anthropic; the managed settings turn them off, and `mcp-proxy.anthropic.com` is not
   allowed either.
+- **The dummy Firefly III** is reachable from the container with full rights (its token), but
+  holds nothing but test data and reaches nothing itself.
 - **Containers are not VMs.** The kernel is shared; a kernel exploit escapes. `perf_event_open`,
   open for perf (*Profiling*), is a part of the kernel with a history of such exploits; drop
   `cap_add: [PERFMON]` from `compose.yaml` to close it. For a stronger boundary run Docker in a VM,

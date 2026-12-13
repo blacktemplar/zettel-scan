@@ -3,7 +3,7 @@
   "initializeCommand": ".devcontainer/initialize.sh",
   "dockerComposeFile": "compose.yaml",
   "service": "dev",
-  "runServices": ["dev", "target-owner", "proxy"],
+  "runServices": ["dev", "volume-owner", "proxy", "firefly", "firefly-init"],
   "workspaceFolder": "${localWorkspaceFolder}",
   "remoteUser": "dev",
   "updateRemoteUserUID": true,

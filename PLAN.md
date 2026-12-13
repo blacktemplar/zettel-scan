@@ -561,6 +561,13 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
   check digit lets about one in ten wrong guesses through. Every booking stores its receipt's keys (`BookedReceipt::merchant_keys`; in Firefly a
   line of the notes). So a merchant confirmed or corrected on review is found by the next
   receipt with the same key: the ledger keeps what merchant rules would have.
+- **Keys on merchants too, written by hand:** for a merchant's first receipt, or a name no measure
+  of text links to it (a franchisee's company), the user can give a merchant keys of its own:
+  lines `zettel-scan name: XY Gastronomie GmbH`, `zettel-scan vat: ATU75023957` in its notes
+  (Firefly: the expense account's notes, which the account list returns, so no extra request).
+  `MerchantRef` gets `keys`; resolution step 1 counts a merchant's own keys like its bookings'.
+  A backend without merchant objects (JSON Lines) would need a configuration section instead,
+  added when someone needs it.
 - **Keys are a shortcut, not a requirement:** a receipt without a QR code, without a VAT id (or
   one of a country without a check, or misread) is resolved by its name, with the LLM's help. A
   merchant once confirmed on review is then found by its name as read.
@@ -590,7 +597,7 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
   approval for the core and no advisories (`cargo audit`); a few lines of our own may beat a
   dependency. Known gap: a name sharing no letters with the ledger's (a franchisee's company
   vs. the brand) is found by no measure of text; the name as read, stored once confirmed,
-  covers it from the second receipt on.
+  covers it from the second receipt on, a key on the merchant from the first.
 - **Category shares:** of the newest 100 bookings of the merchant with a category (those without
   one don't count). Categories with at least 5% are named, the rest summed up as "others".
 - **The second request** (merchant and category): text only and short (seconds, not the first's
@@ -604,8 +611,8 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
   `eval` counts how often the second request runs and how often it changes the merchant or the
   first's category.
 - **Backends** (`LedgerBackend`, capability `merchant_history`):
-  - `list_merchants() -> Flow<Vec<MerchantRef>>`, `MerchantRef { id, name }` like `AccountRef`
-    (Firefly: the expense accounts; JSON Lines: the merchants booked). `BookedReceipt::merchant`
+  - `list_merchants() -> Flow<Vec<MerchantRef>>`, `MerchantRef { id, name, keys }` (Firefly: the
+    expense accounts, keys from their notes; JSON Lines: the merchants booked, no keys). `BookedReceipt::merchant`
     is an existing merchant or a new one's name (Firefly: `destination_id` or `destination_name`).
   - `bookings_of(merchant, limit)` and `bookings_with_key(key)`, both `-> Flow<Vec<PastBooking>>`,
     `PastBooking { merchant, category, date }` (Firefly: the expense account's transactions and a

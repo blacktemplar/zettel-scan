@@ -798,6 +798,14 @@ runs.
   then answers merchant and category together, with each candidate's shares; with a certain
   merchant it has one candidate. The pick is confirmed on review once; the name as read, stored
   with the booking, finds it next time without the LLM.
+- **Keys on merchants, in the ledger** (the user's idea, for the first receipt of a merchant no
+  text measure finds): lines `zettel-scan name: ..`/`zettel-scan vat: ..` in the merchant's
+  notes. In Firefly an expense account's notes can be set through the API and the UI and come
+  with the account list (tried on the dummy instance; the account search does not look into
+  them, which resolution does not need). In the ledger rather than in our configuration: they
+  stay with their merchant through a rename and are edited where merchants are. Keys learned on
+  review stay on the bookings, which follow the user's corrections, and leave the user's
+  accounts untouched.
 - **A merchant found only by similarity goes to review,** as does a new one: a wrong merchant
   brings a wrong history and so a wrong category that would not be flagged.
 - **VAT ids found in the OCR text, checked by their check digit:** on the first end-to-end test

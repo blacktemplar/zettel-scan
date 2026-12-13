@@ -121,6 +121,21 @@ impl ParsedBuilder {
         self
     }
 
+    /// Settled with a merchant the second request picked among `names` (call after `ledger`).
+    fn candidates(mut self, names: &[&str]) -> Self {
+        if let Some(settled) = &mut self.0.ledger {
+            settled.by = MatchedBy::Llm;
+            settled.candidates = names
+                .iter()
+                .map(|name| MerchantRef {
+                    id: (*name).to_owned(),
+                    name: (*name).to_owned(),
+                })
+                .collect();
+        }
+        self
+    }
+
     fn items(mut self, amounts: &[&str]) -> Self {
         self.0.line_items = amounts
             .iter()
@@ -350,4 +365,18 @@ fn settled_with_a_ledger_a_missing_category_catches() {
         ),
         Outcome::Caught("4.36".to_owned())
     );
+}
+
+#[test]
+fn counts_whether_an_uncertain_merchant_was_among_the_candidates() {
+    let expected = ExpectedBuilder::new().ledger(Some("Spar"), "Groceries");
+    let of = |parsed: ParsedBuilder| Candidates::of(&expected.0, &parsed.0);
+    let settled = || ParsedBuilder::new().ledger(Some("Spar"), "Groceries");
+
+    let found = of(settled().candidates(&["Interspar", "Spar"])).unwrap();
+    let missed = of(settled().candidates(&["Interspar"])).unwrap();
+
+    assert_eq!((found.found, found.candidates), (1, 2));
+    assert_eq!((missed.found, missed.candidates), (0, 1));
+    assert!(of(settled()).is_none(), "certain: no candidates to count");
 }

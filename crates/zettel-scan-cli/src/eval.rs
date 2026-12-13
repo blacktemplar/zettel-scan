@@ -15,7 +15,7 @@ use zettel_scan_core::{
     backends::jsonl::JsonLinesBackend,
     config::Config,
     extract,
-    ledger::{self, Merchant},
+    ledger::{self, MatchedBy, Merchant},
     llm::{ChoiceAnswer, ChoiceInput, LlmAnswer},
     ocr::OcrResult,
     qr,
@@ -101,6 +101,44 @@ const FIELDS: [&str; 8] = [
     "merchant", "date", "time", "total", "payment", "ledger", "category", "items",
 ];
 
+/// How often the expected merchant was among the candidates of a parse whose merchant was
+/// uncertain.
+#[derive(Debug, Clone, Copy, Default)]
+struct Candidates {
+    parses: usize,
+    found: usize,
+    candidates: usize,
+}
+
+impl Candidates {
+    /// Those of `parsed`, if its merchant was uncertain and `expected` names one of the ledger.
+    fn of(expected: &Fields, parsed: &ParsedReceipt) -> Option<Candidates> {
+        let name = expected.ledger.as_ref()?.merchant.as_ref()?;
+        let settled = parsed.ledger.as_ref()?;
+        if !matches!(settled.by, MatchedBy::Llm | MatchedBy::New) {
+            return None;
+        }
+        Some(Candidates {
+            parses: 1,
+            found: usize::from(settled.candidates.iter().any(|other| other.name == *name)),
+            candidates: settled.candidates.len(),
+        })
+    }
+
+    fn add(&mut self, other: Candidates) {
+        self.parses += other.parses;
+        self.found += other.found;
+        self.candidates += other.candidates;
+    }
+
+    fn cell(&self) -> String {
+        // counts of a few hundred parses at most: exact in f64
+        #[allow(clippy::cast_precision_loss)]
+        let average = self.candidates as f64 / self.parses.max(1) as f64;
+        format!("{} of {} ({average:.1})", self.found, self.parses)
+    }
+}
+
 /// What a parse got of a field: right, or wrong with what it got: caught (the receipt goes to
 /// review) or booked; or not checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,6 +220,9 @@ pub(crate) fn run(dir: &Path, llm: Option<&Llm>) -> anyhow::Result<()> {
     // (engine, mode) → the second requests answered, and those that changed the category; for
     // the parses settled with a ledger.
     let mut seconds: BTreeMap<(String, Mode), (usize, usize)> = BTreeMap::new();
+    // (engine, mode) → of the parses whose merchant was uncertain and is expected in the ledger:
+    // how many, how many had it among the candidates, and all their candidates.
+    let mut gathered: BTreeMap<(String, Mode), Candidates> = BTreeMap::new();
     for root in [dir.to_owned(), dir.join("private")] {
         let ledger_path = root.join("ledger.jsonl");
         let mut reader = if ledger_path.exists() {
@@ -224,6 +265,14 @@ pub(crate) fn run(dir: &Path, llm: Option<&Llm>) -> anyhow::Result<()> {
                         );
                     }
                     let with_ledger = reader.is_some();
+                    if with_ledger
+                        && let Some(candidates) = Candidates::of(&fixture.expected, &parsed)
+                    {
+                        gathered
+                            .entry((engine.clone(), mode))
+                            .or_default()
+                            .add(candidates);
+                    }
                     let outcomes = check(&fixture.expected, &parsed, with_ledger);
                     let counts = summary.entry((engine.clone(), mode)).or_default();
                     for (count, outcome) in counts.iter_mut().zip(&outcomes) {
@@ -266,7 +315,7 @@ pub(crate) fn run(dir: &Path, llm: Option<&Llm>) -> anyhow::Result<()> {
         ["engine", "mode"]
             .into_iter()
             .chain(FIELDS)
-            .chain(["false alarms", "second requests"])
+            .chain(["false alarms", "second requests", "among candidates"])
             .map(str::to_owned)
             .collect::<Vec<_>>(),
     ];
@@ -279,6 +328,9 @@ pub(crate) fn run(dir: &Path, llm: Option<&Llm>) -> anyhow::Result<()> {
             || "-".to_owned(),
             |(runs, changed)| format!("{runs} ({changed} changed the category)"),
         );
+        let candidates = gathered
+            .get(&(engine.clone(), *mode))
+            .map_or_else(|| "-".to_owned(), Candidates::cell);
         totals.push(
             [engine.clone(), mode.name().to_owned()]
                 .into_iter()
@@ -287,13 +339,14 @@ pub(crate) fn run(dir: &Path, llm: Option<&Llm>) -> anyhow::Result<()> {
                         .iter()
                         .map(|count| format!("{}/{}/{}", count.right, count.caught, count.booked)),
                 )
-                .chain([format!("{alarmed} of {all_right}"), second])
+                .chain([format!("{alarmed} of {all_right}"), second, candidates])
                 .collect(),
         );
     }
     println!(
         "right/caught/booked of each field; false alarms: receipts with every field but the items \
-         right that went to review, of all such; second requests answered, with a ledger:"
+         right that went to review, of all such; with a ledger: second requests answered, and how \
+         often an uncertain merchant was among the candidates (with how many on average):"
     );
     print_table(&totals);
     Ok(())

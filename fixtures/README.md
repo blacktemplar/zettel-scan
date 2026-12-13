@@ -60,7 +60,9 @@ replaced, have no recorded answers; they remain examples of OCR results.
 Next to a `ledger.jsonl`, each parse is settled with it as `scan --book` does (the second request's
 answer read from `llm-choice/`; one neither recorded nor asked shows as `choice unasked`), and
 the ledger's merchant (column `ledger`) and the category are checked; the summary counts the
-second requests and how many changed the first request's category.
+second requests and how many changed the first request's category, and for the parses whose
+merchant was uncertain, how often the expected one was among the candidates (and how many there
+were on average).
 
 A wrong field counts as **caught** (`?`) if a blocking review reason sends the receipt to review,
 else as **booked** (`✗`): the summary gives right/caught/booked per field. Without a ledger the

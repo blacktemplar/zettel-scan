@@ -250,6 +250,26 @@ impl BookedReceipt {
         })
     }
 
+    /// The patch that changes this booking into `edited`: the fields it can change (date,
+    /// amount, account, merchant, category, description) that differ. A category `edited` has
+    /// none of is kept.
+    pub fn patch_to(&self, edited: &BookedReceipt) -> ReceiptPatch {
+        fn changed<T: Clone + PartialEq>(old: &T, new: &T) -> Option<T> {
+            (old != new).then(|| new.clone())
+        }
+        ReceiptPatch {
+            date: changed(&self.date, &edited.date),
+            amount: changed(&self.amount, &edited.amount),
+            account: changed(&self.account, &edited.account),
+            merchant: changed(&self.merchant, &edited.merchant),
+            category: edited
+                .category
+                .clone()
+                .filter(|category| self.category.as_ref() != Some(category)),
+            description: changed(&self.description, &edited.description),
+        }
+    }
+
     /// This receipt with `patch` applied.
     pub fn patched(mut self, patch: &ReceiptPatch) -> Self {
         let ReceiptPatch {

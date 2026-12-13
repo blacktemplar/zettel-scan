@@ -1,33 +1,30 @@
 //! Booking a scanned receipt, and exporting the JSON Lines backend's bookings.
 
 use std::{
-    env,
-    fs::{self, OpenOptions},
+    env, fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use anyhow::{Context, bail};
 use clap::{Args, ValueEnum};
 use jiff::Timestamp;
-use reqwest::blocking::Client;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use zettel_scan_core::{
-    backends::{
-        BookedReceipt, LedgerBackend, ReceiptEdits, ReceiptSource,
-        firefly::FireflyBackend,
-        jsonl::{self, JsonLinesBackend},
-    },
-    config::{BackendConfig, Config},
+    backends::{BookedReceipt, ReceiptEdits, ReceiptSource, jsonl},
+    config::Config,
     flow::{BlobRef, Flow, IoOp, IoResult},
-    http::{Body, HttpRequest, HttpResponse, Method},
-    ledger::{self, History, MatchedBy, Merchant, MerchantName, Resolution},
+    http::{Body, HttpRequest, Method},
+    ledger::{History, MatchedBy, Merchant, Resolution},
     receipt::{ParsedReceipt, PaymentMethod, ReviewReason},
 };
-
-use crate::{http, llm::Llm};
+use zettel_scan_io::{
+    backend::Backend,
+    flows::Io,
+    ledger::{self, LookUp, Second},
+    llm::Llm,
+};
 
 #[derive(Args)]
 pub(crate) struct ScanBooking {
@@ -319,12 +316,17 @@ fn attempt(
     photo: Option<Vec<u8>>,
 ) -> anyhow::Result<Outcome> {
     let backend = backend(config)?;
-    let mut io = Io::new(photo, review.dry_run)?;
+    let mut io = Io::new()?;
+    let has_photo = photo.is_some();
+    if let Some(photo) = photo {
+        io.set_blob(BlobRef(PHOTO.to_owned()), photo);
+    }
+    let dry_run = review.dry_run;
     let mut edits = review.edits();
     if let Some(Merchant::New(name)) = &edits.merchant
         && backend.capabilities().merchant_history
     {
-        let merchants = run(backend.list_merchants(), &mut io)?.unwrap_or_default();
+        let merchants = run(backend.list_merchants(), &io, dry_run)?.unwrap_or_default();
         if let Some(existing) = merchants
             .into_iter()
             .find(|merchant| merchant.merchant.name.to_lowercase() == name.to_lowercase())
@@ -337,7 +339,7 @@ fn attempt(
     print!("{}", serde_json::to_string_pretty(&receipt)? + "\n");
 
     // Reads only, so run in a dry run too.
-    let duplicates = run(backend.find_duplicates(&receipt), &mut io)?.unwrap_or_default();
+    let duplicates = run(backend.find_duplicates(&receipt), &io, dry_run)?.unwrap_or_default();
     let mut reasons: Vec<ReviewReason> = pending
         .parsed
         .review_reasons
@@ -357,8 +359,8 @@ fn attempt(
         );
         return Ok(Outcome::NotBooked);
     }
-    let photo = io.photo.is_some().then(|| BlobRef(PHOTO.to_owned()));
-    match (run(backend.book(&receipt, photo), &mut io)?, review.dry_run) {
+    let photo = has_photo.then(|| BlobRef(PHOTO.to_owned()));
+    match (run(backend.book(&receipt, photo), &io, dry_run)?, dry_run) {
         (Some(id), false) => {
             println!("booked as {id}");
             return Ok(Outcome::Booked);
@@ -390,32 +392,27 @@ pub(crate) fn look_up(
     if !args.book {
         return Ok(());
     }
-    let Some(mut reader) = LedgerReader::new(config)? else {
+    let backend = backend(config)?;
+    let Some(look_up) = ledger::settle(&*backend, &Io::new()?, parsed, rows, llm, categories)?
+    else {
         return Ok(());
     };
-    let (resolution, histories) = reader.resolve(parsed)?;
+    let LookUp {
+        resolution,
+        histories,
+        second,
+    } = look_up;
     print_ledger(&resolution, &histories);
-    let choice = match ledger::question(parsed, &resolution, &histories) {
-        Some(asked) => {
-            let input = ledger::choice_input(parsed, rows, asked, categories);
-            match llm.choose(&input) {
-                Ok(answer) => {
-                    println!("== LLM choice ({}, {})", llm.config.model, answer.cost());
-                    print!("{}", serde_json::to_string_pretty(&answer.answer)? + "\n");
-                    Some(ledger::choice(&answer.answer, asked))
-                }
-                Err(error) => {
-                    println!("== LLM choice failed, settled without it: {error:#}");
-                    None
-                }
-            }
+    match second {
+        Second::Answered(answer) => {
+            println!("== LLM choice ({}, {})", llm.config.model, answer.cost());
+            print!("{}", serde_json::to_string_pretty(&answer.answer)? + "\n");
         }
-        None => {
-            println!("== LLM choice: not needed");
-            None
+        Second::Failed(error) => {
+            println!("== LLM choice failed, settled without it: {error:#}");
         }
-    };
-    ledger::settle(parsed, resolution, histories, choice);
+        Second::NotNeeded => println!("== LLM choice: not needed"),
+    }
     println!("== Settled");
     print!(
         "{}",
@@ -423,68 +420,6 @@ pub(crate) fn look_up(
             + "\n"
     );
     Ok(())
-}
-
-/// Reads a ledger's merchants and their histories, writing nothing.
-pub(crate) struct LedgerReader {
-    backend: Box<dyn LedgerBackend>,
-    io: Io,
-}
-
-impl LedgerReader {
-    /// A reader of `config`'s backend; `None` if it keeps no merchant history.
-    ///
-    /// # Errors
-    ///
-    /// If no backend is configured or its client cannot be built.
-    pub(crate) fn new(config: &Config) -> anyhow::Result<Option<Self>> {
-        LedgerReader::of(backend(config)?)
-    }
-
-    /// A reader of `backend`; `None` if it keeps no merchant history.
-    ///
-    /// # Errors
-    ///
-    /// If the HTTP client cannot be built.
-    pub(crate) fn of(backend: Box<dyn LedgerBackend>) -> anyhow::Result<Option<Self>> {
-        if !backend.capabilities().merchant_history {
-            return Ok(None);
-        }
-        Ok(Some(LedgerReader {
-            backend,
-            io: Io::new(None, false)?,
-        }))
-    }
-
-    /// The merchant `parsed` is (by its keys and name) and the histories of it or of the
-    /// candidates.
-    ///
-    /// # Errors
-    ///
-    /// If the backend fails.
-    pub(crate) fn resolve(
-        &mut self,
-        parsed: &ParsedReceipt,
-    ) -> anyhow::Result<(Resolution, Vec<History>)> {
-        let name = parsed.merchant.value.as_deref().and_then(MerchantName::new);
-        let resolution = run(
-            ledger::look_up(&*self.backend, parsed.merchant_keys.clone(), name),
-            &mut self.io,
-        )?
-        .context("looking up the merchant")?;
-        let histories = run(ledger::histories(&*self.backend, &resolution), &mut self.io)?
-            .context("reading the merchant's history")?;
-        Ok((resolution, histories))
-    }
-
-    /// The ledger's categories.
-    ///
-    /// # Errors
-    ///
-    /// If the backend fails.
-    pub(crate) fn categories(&mut self) -> anyhow::Result<Vec<String>> {
-        Ok(run(self.backend.list_categories(), &mut self.io)?.unwrap_or_default())
-    }
 }
 
 /// Prints how the merchant was resolved and the histories read.
@@ -522,11 +457,7 @@ pub(crate) fn categories(args: &ScanBooking, config: &Config) -> anyhow::Result<
     if !args.book {
         return Ok(Vec::new());
     }
-    let categories = run(
-        backend(config)?.list_categories(),
-        &mut Io::new(None, false)?,
-    )?;
-    Ok(categories.unwrap_or_default())
+    Ok(Io::new()?.run(backend(config)?.list_categories())?)
 }
 
 /// Prints the accounts and categories of the configured backend.
@@ -536,13 +467,13 @@ pub(crate) fn categories(args: &ScanBooking, config: &Config) -> anyhow::Result<
 /// If no backend is configured or it fails.
 pub(crate) fn show(config: &Config) -> anyhow::Result<()> {
     let backend = backend(config)?;
-    let mut io = Io::new(None, false)?;
+    let io = Io::new()?;
     println!("== Accounts ({})", backend.id());
-    for account in run(backend.list_accounts(), &mut io)?.unwrap_or_default() {
+    for account in io.run(backend.list_accounts())? {
         println!("{}  {}", account.id, account.name);
     }
     println!("== Categories");
-    for category in run(backend.list_categories(), &mut io)?.unwrap_or_default() {
+    for category in io.run(backend.list_categories())? {
         println!("{category}");
     }
     Ok(())
@@ -566,47 +497,44 @@ fn resolved(reason: &ReviewReason, edits: &ReceiptEdits) -> bool {
 }
 
 /// The configured backend.
-fn backend(config: &Config) -> anyhow::Result<Box<dyn LedgerBackend>> {
+fn backend(config: &Config) -> anyhow::Result<Backend> {
     match &config.backend {
-        Some(BackendConfig::JsonLines { path, photo_dir }) => Ok(Box::new(JsonLinesBackend::new(
-            path.clone(),
-            photo_dir.clone(),
-        ))),
-        Some(BackendConfig::Firefly { base_url }) => {
-            let token = env::var(FIREFLY_TOKEN).with_context(|| {
-                format!("Firefly's personal access token is read from ${FIREFLY_TOKEN}")
-            })?;
-            Ok(Box::new(FireflyBackend::new(base_url.clone(), token)))
-        }
+        Some(backend) => Ok(zettel_scan_io::backend::backend(backend)?),
         None => bail!("no backend to book to: configure [backend]"),
     }
 }
-
-/// The environment variable holding Firefly's personal access token.
-const FIREFLY_TOKEN: &str = "ZETTEL_SCAN_FIREFLY_TOKEN";
-
-/// How long a backend's server may take to answer.
-const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// A new receipt's id: the time now (UTC), to the millisecond.
 fn receipt_id() -> String {
     Timestamp::now().strftime("%Y%m%dT%H%M%S%.3fZ").to_string()
 }
 
-/// Runs `flow` with `io`: its output, `None` if a dry run stopped it at a request that writes
-/// (whose response the flow needs to go on).
-fn run<T: 'static>(flow: Flow<T>, io: &mut Io) -> anyhow::Result<Option<T>> {
+/// Runs `flow` with `io`: its output. In a dry run, files are not written (what would be is
+/// printed) and the flow stops at a request that writes (whose response it needs to go on):
+/// `None`.
+fn run<T: 'static>(flow: Flow<T>, io: &Io, dry_run: bool) -> anyhow::Result<Option<T>> {
     let mut flow = flow;
     loop {
-        match flow {
-            Flow::Io(IoOp::Http(request), _) if io.dry_run && request.method != Method::Get => {
-                print_request(&request);
-                return Ok(None);
-            }
-            Flow::Io(op, next) => flow = next.resume(io.perform(op)),
+        flow = match flow {
             Flow::Done(output) => return Ok(Some(output)),
             Flow::Failed(error) => return Err(error.into()),
-        }
+            Flow::Io(op, next) if dry_run => match op {
+                IoOp::Http(request) if request.method != Method::Get => {
+                    print_request(&request);
+                    return Ok(None);
+                }
+                IoOp::AppendFile { path, data } => {
+                    print!("would append to {path}: {}", String::from_utf8_lossy(&data));
+                    next.resume(IoResult::FileWritten)
+                }
+                IoOp::WriteBlob { path, .. } => {
+                    println!("would write the photo to {path}");
+                    next.resume(IoResult::FileWritten)
+                }
+                op => next.resume(io.perform(op)),
+            },
+            Flow::Io(op, next) => next.resume(io.perform(op)),
+        };
     }
 }
 
@@ -619,89 +547,6 @@ fn print_request(request: &HttpRequest) {
             println!("{}", serde_json::to_string_pretty(json).unwrap_or_default());
         }
         Body::Blob { content_type, blob } => println!("({content_type}: {})", blob.0),
-    }
-}
-
-/// Performs the flows' operations: files (relative paths: to the working directory) and HTTP.
-struct Io {
-    /// The photo's JPEG, the blob [`PHOTO`].
-    photo: Option<Vec<u8>>,
-    /// Print file writes instead of doing them; reads are done. [`run`] stops at requests that
-    /// write.
-    dry_run: bool,
-    client: Client,
-}
-
-impl Io {
-    fn new(photo: Option<Vec<u8>>, dry_run: bool) -> anyhow::Result<Self> {
-        Ok(Io {
-            photo,
-            dry_run,
-            client: Client::builder().timeout(HTTP_TIMEOUT).build()?,
-        })
-    }
-
-    /// The bytes of `blob`.
-    fn blob(&self, blob: &BlobRef) -> Option<Vec<u8>> {
-        self.photo.clone().filter(|_| blob.0 == PHOTO)
-    }
-
-    fn perform(&mut self, op: IoOp) -> IoResult {
-        match self.try_perform(op) {
-            Ok(result) => result,
-            Err(error) => IoResult::Failed(format!("{error:#}")),
-        }
-    }
-
-    fn try_perform(&mut self, op: IoOp) -> anyhow::Result<IoResult> {
-        match op {
-            IoOp::ReadFile { path } => match fs::read(&path) {
-                Ok(contents) => Ok(IoResult::FileContents(contents)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(IoResult::FileMissing),
-                Err(error) => Err(error).with_context(|| format!("reading {path}")),
-            },
-            IoOp::AppendFile { path, data } => {
-                if self.dry_run {
-                    print!("would append to {path}: {}", String::from_utf8_lossy(&data));
-                } else {
-                    OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&path)
-                        .and_then(|mut file| file.write_all(&data))
-                        .with_context(|| format!("appending to {path}"))?;
-                }
-                Ok(IoResult::FileWritten)
-            }
-            IoOp::Http(request) => {
-                let response = http::build(&self.client, &request, |blob| self.blob(blob))?
-                    .send()
-                    .with_context(|| format!("sending a request to {}", request.url))?;
-                let status = response.status().as_u16();
-                let body = response
-                    .bytes()
-                    .with_context(|| format!("reading the response of {}", request.url))?;
-                Ok(IoResult::Http(HttpResponse {
-                    status,
-                    body: body.to_vec(),
-                }))
-            }
-            IoOp::WriteBlob { path, blob } => {
-                let Some(photo) = self.blob(&blob) else {
-                    bail!("no blob {:?}", blob.0);
-                };
-                if self.dry_run {
-                    println!("would write the photo to {path}");
-                } else {
-                    if let Some(dir) = Path::new(&path).parent() {
-                        fs::create_dir_all(dir)
-                            .with_context(|| format!("creating {}", dir.display()))?;
-                    }
-                    fs::write(&path, photo).with_context(|| format!("writing {path}"))?;
-                }
-                Ok(IoResult::FileWritten)
-            }
-        }
     }
 }
 
@@ -792,117 +637,6 @@ mod tests {
         assert!(
             id.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'),
             "{id}"
-        );
-    }
-}
-
-/// The Firefly backend against the dev container's dummy Firefly III, seeded by
-/// `scripts/seed-firefly-dev.py` (see `.devcontainer/README.md`); ignored by default, since the
-/// hooks and CI have none: `cargo test -p zettel-scan-cli -- --ignored`. It books a receipt
-/// there, once.
-#[cfg(test)]
-mod firefly_dev_tests {
-    use zettel_scan_core::{
-        backends::{LedgerBackend, firefly::FireflyBackend},
-        ledger::{LedgerMerchant, Merchant, MerchantRef},
-    };
-
-    use super::{BookedReceipt, Io, run};
-
-    fn backend() -> FireflyBackend {
-        let url = std::env::var("FIREFLY_DEV_URL").expect("FIREFLY_DEV_URL is set");
-        let token_file =
-            std::env::var("FIREFLY_DEV_TOKEN_FILE").expect("FIREFLY_DEV_TOKEN_FILE is set");
-        let token = std::fs::read_to_string(token_file).unwrap();
-        FireflyBackend::new(url, token.trim().to_owned())
-    }
-
-    fn merchant(merchants: &[LedgerMerchant], name: &str) -> MerchantRef {
-        merchants
-            .iter()
-            .find(|merchant| merchant.merchant.name == name)
-            .unwrap_or_else(|| panic!("{name} is a merchant of the seed"))
-            .merchant
-            .clone()
-    }
-
-    #[test]
-    #[ignore = "needs the dev container's dummy Firefly III"]
-    fn reads_the_seeded_merchants_history() {
-        let backend = backend();
-        let mut io = Io::new(None, false).unwrap();
-
-        let merchants = run(backend.list_merchants(), &mut io).unwrap().unwrap();
-        let billa = merchant(&merchants, "Billa");
-        let bookings = run(backend.bookings_of(&billa, 100), &mut io)
-            .unwrap()
-            .unwrap();
-
-        // the seed: 16 Groceries, 2 Household, 1 Drugstore, 1 without
-        assert_eq!(bookings.len(), 20);
-        assert!(bookings.iter().all(|booking| booking.merchant == billa));
-        let groceries = bookings
-            .iter()
-            .filter(|booking| booking.category.as_deref() == Some("Groceries"))
-            .count();
-        assert_eq!(groceries, 16);
-        assert_eq!(
-            bookings
-                .iter()
-                .filter(|booking| booking.category.is_none())
-                .count(),
-            1
-        );
-        let limited = run(backend.bookings_of(&billa, 5), &mut io)
-            .unwrap()
-            .unwrap();
-        assert_eq!(limited.len(), 5);
-    }
-
-    #[test]
-    #[ignore = "needs the dev container's dummy Firefly III"]
-    fn finds_a_booking_by_its_whole_key() {
-        let backend = backend();
-        let mut io = Io::new(None, false).unwrap();
-        let merchants = run(backend.list_merchants(), &mut io).unwrap().unwrap();
-        let spar = merchant(&merchants, "Spar");
-        let receipt: BookedReceipt = serde_json::from_value(serde_json::json!({
-            "date": "2026-08-01T12:00:00",
-            "amount": "1.00",
-            "currency": "EUR",
-            "account": { "id": "2", "name": "Bargeld" },
-            "merchant": { "id": spar.id, "name": spar.name },
-            "merchant_keys": ["register: zettel-scan-test-till"],
-            "category": "Groceries",
-            "description": "key test",
-            "line_items": [],
-            "tags": [],
-            "source": { "receipt_id": "firefly-dev-test", "app_version": "0.0.0",
-                        "ocr_engine": "test", "llm_model": null, "qr_code": false },
-        }))
-        .unwrap();
-        assert_eq!(receipt.merchant, Merchant::Existing(spar.clone()));
-
-        let whole = "register: zettel-scan-test-till".parse().unwrap();
-        let part = "register: zettel-scan-test".parse().unwrap();
-        // booked once per instance: Firefly refuses the same booking again
-        let booked = run(backend.bookings_with_key(&whole), &mut io)
-            .unwrap()
-            .unwrap();
-        if booked.is_empty() {
-            run(backend.book(&receipt, None), &mut io).unwrap();
-        }
-        let found = run(backend.bookings_with_key(&whole), &mut io)
-            .unwrap()
-            .unwrap();
-
-        assert!(!found.is_empty());
-        assert!(found.iter().all(|booking| booking.merchant == spar));
-        assert_eq!(
-            run(backend.bookings_with_key(&part), &mut io)
-                .unwrap()
-                .unwrap(),
-            []
         );
     }
 }

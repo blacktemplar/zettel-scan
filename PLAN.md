@@ -109,6 +109,7 @@ zettel-scan/
 │   │   └── src/backends/       # LedgerBackend trait, jsonl/, firefly/
 │   ├── zettel-scan-qr/             # rqrr-based QR decoding from image bytes (portable)
 │   ├── zettel-scan-paddle/         # PaddleOCR (rten): an image into an OcrResult
+│   ├── zettel-scan-io/             # the I/O around the core, shared by CLI and server: photos, the LLM, flows run
 │   ├── zettel-scan-server/         # axum: uploads, job queue, booking, review list API, notifications
 │   └── zettel-scan-cli/            # dev tool: photo → OCR → LLM → checks, eval, booking
 ├── app/                        # Dioxus app: web first (served by the server), native later

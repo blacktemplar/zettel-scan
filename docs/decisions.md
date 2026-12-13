@@ -773,7 +773,8 @@ runs.
   known only after the first request, which reads it, so the shares can only go to a second
   one. The first still picks a category without them; if that is the merchant's most common
   one, purchase and history agree and it stands. Without history the second request has nothing
-  to add. It runs only when the first's category is not the most common one; `eval` shows
+  to add. For the category it runs only when the first's category is not the most common one (it
+  also runs when the merchant is uncertain, see below); `eval` shows
   whether it then changes enough to stay.
 - **A fresh request, not the first chat continued:** continuing would send the photo and the OCR
   text again, the bulk of the first request's time, unless the server reuses its prompt cache
@@ -790,6 +791,13 @@ runs.
 - **Most specific key first:** register id (one till), name as read, VAT id (a company: Spar,
   Eurospar and Interspar may share one). A key whose bookings name more than one merchant decides
   nothing.
+- **Without keys, the LLM picks the merchant** (the user's point): the VAT id needs a check per
+  country, so it will not cover every receipt, and a register id needs a QR code. Without a key,
+  similarity only gathers candidates (at most 10) and the second request picks one or none: a
+  franchisee's name or a chain's format is judgement, not character overlap. The second request
+  then answers merchant and category together, with each candidate's shares; with a certain
+  merchant it has one candidate. The pick is confirmed on review once; the name as read, stored
+  with the booking, finds it next time without the LLM.
 - **A merchant found only by similarity goes to review,** as does a new one: a wrong merchant
   brings a wrong history and so a wrong category that would not be flagged.
 - **VAT ids found in the OCR text, checked by their check digit:** on the first end-to-end test

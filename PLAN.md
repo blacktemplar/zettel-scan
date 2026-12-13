@@ -561,25 +561,33 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
   check digit lets about one in ten wrong guesses through. Every booking stores its receipt's keys (`BookedReceipt::merchant_keys`; in Firefly a
   line of the notes). So a merchant confirmed or corrected on review is found by the next
   receipt with the same key: the ledger keeps what merchant rules would have.
+- **Keys are a shortcut, not a requirement:** a receipt without a QR code, without a VAT id (or
+  one of a country without a check, or misread) is resolved by its name, with the LLM's help. A
+  merchant once confirmed on review is then found by its name as read.
 - **Resolution** (core, pure, on what the flows read from the ledger), the first that holds:
   1. The bookings with one of the receipt's keys, tried from the most specific (register id, name
      as read, VAT id), all name one merchant: that one. (Spar, Eurospar and Interspar may share a
      VAT id; their tills don't.)
   2. The normalized name read equals the normalized name of one merchant: that one.
-  3. Merchants similar to the name read (shared words; character trigrams for misreads), above a
-     threshold: the most similar, to review (`MerchantSuggested`, blocking); the others are
-     offered on review.
-  4. Else a new merchant, named as read, to review (`NewMerchant`, blocking).
+  3. Else the candidates: the merchants of the keys that named several, and the ledger's merchants
+     most similar to the name read (shared words; character trigrams for misreads), at most 10.
+     The second request (below) picks one of them or none; the pick goes to review
+     (`MerchantSuggested`, blocking), none is a new merchant named as read, to review
+     (`NewMerchant`, blocking). Similarity only finds candidates; whether `SPAR-Supermarkt
+     Sabrina Meusburger` is `Spar` or `Interspar`, or a franchisee's company a brand, is the
+     LLM's judgement.
 - **Category shares:** of the newest 100 bookings of the merchant with a category (those without
   one don't count). Categories with at least 5% are named, the rest summed up as "others".
-- **Category:** the first request still picks one of the user's categories. If it is the
-  merchant's most common category, it stands. Otherwise, and if the merchant has a history, a
-  second LLM request decides: text only and short (seconds, not the first's minutes), with the
-  merchant, the summary (or items), the total, the shares and the user's categories; the answer
-  is one category. **The category goes to review** (`CategorySuggested`, blocking) if its share
-  is below 5% (also one the merchant never had, or a new one) or the merchant has no booking
-  with a category. `eval` counts how often the second request runs and how often it changes the
-  first's category: if rarely, it goes, and the 5% check applies to the first's.
+- **The second request** (merchant and category): text only and short (seconds, not the first's
+  minutes): the name read, the receipt's top rows (name, address), the summary (or items), the
+  total, the user's categories and the candidates, each with its shares; the answer is a
+  candidate (or none) and a category. It runs if the merchant is not certain (step 3), or if it
+  is (steps 1, 2: then the only candidate) but the first request's category is not its most
+  common one; else the first's category stands, without a second request.
+- **The category goes to review** (`CategorySuggested`, blocking) if its share is below 5% (also
+  one the merchant never had, or a new one) or the merchant has no booking with a category.
+  `eval` counts how often the second request runs and how often it changes the merchant or the
+  first's category.
 - **Backends** (`LedgerBackend`, capability `merchant_history`):
   - `list_merchants() -> Flow<Vec<MerchantRef>>`, `MerchantRef { id, name }` like `AccountRef`
     (Firefly: the expense accounts; JSON Lines: the merchants booked). `BookedReceipt::merchant`
@@ -592,12 +600,13 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
 - **Eval:** a snapshot of the user's ledger (merchants, their bookings' categories and keys) in
   `fixtures/private/ledger.json`, so that `eval` scores merchant and category without the
   backend; the expected values gain the ledger's merchant and category.
-- **CLI:** `scan --book` prints the merchant and how it was found (key, name, suggestion), the
+- **CLI:** `scan --book` prints the merchant and how it was found (key, name, the LLM's pick), the
   shares and the category; `--merchant` names an existing merchant or a new one.
 
 **Done when:** unit tests: a register id booked under a merchant finds it whatever the name read;
-a VAT id booked under two merchants decides nothing; a misread name gets the right merchant
-suggested, to review; a category with a share under 5%, and one of a merchant without history, go
+a VAT id booked under two merchants decides nothing; a misread name puts the right merchant
+among the candidates, and the LLM's pick goes to review; a receipt without keys is resolved by
+its name; a category with a share under 5%, and one of a merchant without history, go
 to review, one at 10% does not; a first category that is the merchant's most common one needs
 no second request. `eval` scores merchant and category on the private photos with
 the snapshot of the user's ledger.

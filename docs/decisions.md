@@ -845,7 +845,7 @@ runs.
   `NewMerchant`; `MerchantGuess` (informational) now means the ledger was not asked.
 - **Candidates by a baseline measure:** the higher of shared words (also inside longer ones, from
   4 characters) and trigram Dice, at least 0.25, at most 10. The ideation the plan asks for
-  compares others with `eval` once it has the ledger snapshot.
+  compares others with `eval` once it has its fake ledger.
 - **If the second request fails** the receipt is settled without it: an uncertain merchant is
   then new, to review; a certain one keeps the first request's category, checked as usual.
 - **End to end** (the Spar receipt, qwen3.5:9b with the photo, the dummy ledger): the LLM read
@@ -854,3 +854,10 @@ runs.
   second request (17 s, 372 + 20 tokens) chose Spar and Groceries, to review once. Booked, its
   keys in the notes; the same photo again found Spar by the name read, sent no second request
   and needed no review but for the duplicate it was.
+- **Development and tests on fake ledgers only** (the user's call): no snapshot of the user's
+  ledger, as the plan had it. `eval` gets a hand-written fake ledger in `fixtures/private/`
+  (private, since the private receipts' shops tell where the user shops) shaped like real ones
+  (clean names, bank-import names, one chain as several merchants, merchants without
+  categories, shops missing); the dummy Firefly tests the Firefly backend. The risk, names that
+  flatter the matching, is met by naming merchants as a user or bank would, and by the user's
+  manual tests on their own ledger.

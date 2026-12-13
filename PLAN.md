@@ -576,6 +576,21 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
      (`NewMerchant`, blocking). Similarity only finds candidates; whether `SPAR-Supermarkt
      Sabrina Meusburger` is `Spar` or `Interspar`, or a franchisee's company a brand, is the
      LLM's judgement.
+- **Choosing the candidates, ideation first:** before building step 3, compare ways to gather
+  candidates on the private receipts' names (as the LLM read them) against the dummy ledger
+  and the user's merchant names, and record the result in `docs/decisions.md`. The measure: is
+  the right merchant among the candidates (recall matters more than order; a wrong candidate
+  only costs prompt tokens), and how many are there. Ideas: normalization (case, accents,
+  legal forms, words with digits, city names); shared words, also inside longer ones
+  (`spar` in `interspar`); character trigrams (misreads); edit distances and Jaro-Winkler;
+  token-set ratios; embeddings of the names from the LLM server (an OpenAI-compatible
+  `/embeddings`, e.g. `bge-m3`); all merchants as candidates when the ledger has few. Crates
+  to look at: `strsim` (Levenshtein, Jaro-Winkler, Sørensen-Dice), `rapidfuzz`,
+  `unicode-normalization` or `deunicode` (accents), `nucleo-matcher`; each needs the user's
+  approval for the core and no advisories (`cargo audit`); a few lines of our own may beat a
+  dependency. Known gap: a name sharing no letters with the ledger's (a franchisee's company
+  vs. the brand) is found by no measure of text; the name as read, stored once confirmed,
+  covers it from the second receipt on.
 - **Category shares:** of the newest 100 bookings of the merchant with a category (those without
   one don't count). Categories with at least 5% are named, the rest summed up as "others".
 - **The second request** (merchant and category): text only and short (seconds, not the first's

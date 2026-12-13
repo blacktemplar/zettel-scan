@@ -754,3 +754,38 @@ booked was not what had been checked. Now `scan --book` saves the extracted rece
 photo as pending, and `book <id>` books that, with the corrections and `--confirm`, as the
 server's review list will (Phase 8). An edited merchant also replaces the merchant read at the
 start of the description (Firefly shows it as the transaction's title).
+
+## 2026-12-13: Categories from the ledger's history, not merchant rules (plan change)
+
+The user's proposal: no merchant map; a receipt's category comes from how the ledger's earlier
+bookings at the same merchant are categorized. Phase 9 (merchant rules learned on review) is
+replaced by Phase 8, before the server, since it changes the trait and the pipeline the server
+runs.
+
+- **Shares for the LLM, not a rule:** the merchant's newest 100 categorized bookings give the
+  shares of its categories (at least 5% by name, the rest as "others"); a second, short LLM
+  request (text only) picks the category of this purchase from them, the summary and the total.
+  A category with a share under 5%, or a merchant without a categorized booking, goes to
+  review. A merchant the user bought from before is known from the first receipt, also from
+  bookings made by hand or by a bank import, and a correction in the ledger counts at once;
+  merchant rules would learn only from zettel-scan's own reviews.
+- **The second request** because the merchant is known only after the first: it is what the
+  first one reads. Identifying it before (by VAT id or register id from the OCR text and QR code)
+  could put the shares into the first request; one way for every receipt is simpler.
+- **Merchant keys in the ledger instead of merchant rules:** every booking stores its receipt's
+  register id, name as read (normalized) and VAT id; resolution tries them before the name. So a
+  merchant confirmed once is found again, also when misread the same way (`SPARO`) or named after
+  a franchisee's company, and the user's corrections in the ledger move the keys with the
+  bookings. The cost: switching ledgers loses the keys (the new ledger has no history either).
+- **Most specific key first:** register id (one till), name as read, VAT id (a company: Spar,
+  Eurospar and Interspar may share one). A key whose bookings name more than one merchant decides
+  nothing.
+- **A merchant found only by similarity goes to review,** as does a new one: a wrong merchant
+  brings a wrong history and so a wrong category that would not be flagged.
+- **The VAT id is read by the LLM** (`vat_id`), kept only if printed in the OCR text: no per-country
+  patterns (Austrian `ATU…`, Spanish `CIF B-…`).
+- **The training store goes:** the ledger holds the booked receipts (merchant, category, items in
+  the notes), so few-shot examples can come from it.
+- **Open:** how the user's Firefly names its expense accounts (one per merchant, or one per
+  bank-import string and store), which decides how hard resolution step 3 has to work; the
+  Firefly endpoints and the notes search (**VERIFY**).

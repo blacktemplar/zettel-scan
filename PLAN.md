@@ -18,9 +18,9 @@ automatically in their finance backend (first: Firefly III; also: a local JSON-L
 - **total**, **date** (from the receipt's QR code where there is one, else read by an LLM from
   the OCR text and checked against it; uncertain → review)
 - **source account** chosen by payment method (cash / debit card ("Bankomatkarte") / credit card)
-- **merchant** (in Firefly: expense account)
-- **category** (merchant rules, learned from the user's choices on the review screen; the LLM may
-  suggest one, which always goes to review)
+- **merchant** (in Firefly: expense account), one of the ledger's if the receipt's is there
+- **category** chosen by the LLM from how the ledger's earlier bookings at that merchant are
+  categorized; a category rare there (or a merchant without history) goes to review
 - **description** (merchant + short item summary)
 - the **receipt photo attached** to the transaction (Firefly attachments API; file path for JSONL)
 
@@ -49,24 +49,25 @@ doubtful waits on a review list instead. The user sees a summary and can edit an
   file is the second.
 
 ### Why the booking backend must be swappable
-1. **The hard part is reading receipts, not storing them.** OCR, QR parsing, the extraction and the
-   merchant rules are most of the work and most of the value. Tying them to one finance app would
+1. **The hard part is reading receipts, not storing them.** OCR, QR parsing, the extraction and
+   finding the merchant are most of the work and most of the value. Tying them to one finance app would
    make that work useless to everyone who doesn't run Firefly.
 2. **Reach and contributors.** Users of other self-hosted tools (Actual Budget, hledger/ledger/
    beancount, plain spreadsheets) can use and improve the receipt logic if they only need to add
    a small backend. More users → more test fixtures → better extraction for all.
 3. **No lock-in for the user's own data.** Firefly may change its API, or the user may switch apps.
-   Receipts already captured, the merchant rules and the training store must survive that.
+   Receipts already captured must survive that, and a ledger's imported history categorizes
+   receipts again.
 4. **A "just store it" mode is useful on its own:** a JSON-Lines/CSV file is the simplest possible
    backend, good for people without a finance app, for exporting, and for debugging.
 5. **It keeps the design honest.** Having two real implementations from the start (Firefly +
    JSON-Lines) proves the interface has no hidden Firefly assumptions. A one-implementation
    "abstraction" usually doesn't.
 6. **It is cheap now and expensive later.** Introducing the trait before the Firefly code exists
-   costs little; extracting it afterwards means touching config, UI, merchant rules and booking at once.
+   costs little; extracting it afterwards means touching config, UI, merchants and booking at once.
 
 ### Non-goals for v1 (but design must keep them possible)
-- A trained classifier for categories (see Phase 9)
+- A trained classifier for categories (the ledger's history categorizes, see Phase 8)
 - Split transactions per item category
 - Extraction without the server (offline on the phone): captures wait in the upload queue instead
 
@@ -76,7 +77,7 @@ doubtful waits on a review list instead. The user sees a summary and can edit an
 |---|---|
 | Language | Rust (stable, edition 2024; nightly only for rustfmt) |
 | App UI | Dioxus 0.7: a web app served by the server first; native Android/iOS builds later |
-| Server | `axum` (**VERIFY** at Phase 8), a job queue, the core's flows executed with `reqwest` |
+| Server | `axum` (**VERIFY** at Phase 9), a job queue, the core's flows executed with `reqwest` |
 | LLM | any OpenAI-compatible chat API (§4.5): llama.cpp's server, Ollama, vLLM, LM Studio, LocalAI, or a hosted one; default: a small model (3–8B) on the user's server, CPU only |
 | Money | `rust_decimal` (never floats) |
 | Dates | `jiff` (`civil::DateTime` for receipt-local times, `fmt::strtime` for parsing). Not `chrono`: unmaintained, see RUSTSEC-2026-0543 |
@@ -164,7 +165,7 @@ pub struct ParsedReceipt {
 }
 
 pub struct Field<T> { pub value: Option<T>, pub source: FieldSource, pub confidence: f32 }
-pub enum FieldSource { QrCode, Rule, Ocr, Llm, MerchantMap, UserInput, Photo }
+pub enum FieldSource { QrCode, Rule, Ocr, Llm, Ledger, UserInput, Photo }
 pub enum PaymentMethod { Cash, DebitCard, CreditCard, Unknown }
 ```
 
@@ -175,7 +176,6 @@ pub struct Config {
     pub llm: LlmConfig,                            // see §4.5 (API key in secret storage)
     pub accounts: AccountMapping,                  // PaymentMethod -> AccountRef
     pub card_last4_map: HashMap<String, AccountRef>, // "1234" -> account (overrides method)
-    pub merchant_map: Vec<MerchantRule>,           // key -> merchant name, category (see Phase 9)
     pub auto_book: bool,                           // false => every receipt waits for review
     pub tag: String,                               // default "receipt-auto" (ignored if unsupported)
 }
@@ -196,7 +196,8 @@ pub struct BookedReceipt {           // backend-neutral record of what gets book
     pub date: jiff::civil::DateTime,
     pub amount: Decimal, pub currency: String,
     pub account: AccountRef,
-    pub merchant: String,
+    pub merchant: Merchant,          // Existing(MerchantRef) | New(String) (Phase 8)
+    pub merchant_keys: Vec<MerchantKey>, // register id, name as read, VAT id (Phase 8)
     pub category: Option<String>,
     pub description: String,
     pub line_items: Vec<LineItem>,
@@ -212,6 +213,7 @@ pub struct Capabilities {
     pub duplicate_search: bool,
     pub update: bool,                // edits of booked receipts from the review list
     pub tags: bool,
+    pub merchant_history: bool,      // list_merchants, bookings_of, bookings_with_key (Phase 8)
 }
 
 pub trait LedgerBackend {
@@ -219,6 +221,9 @@ pub trait LedgerBackend {
     fn capabilities(&self) -> Capabilities;
     fn list_accounts(&self) -> Flow<Vec<AccountRef>>;
     fn list_categories(&self) -> Flow<Vec<String>>;
+    fn list_merchants(&self) -> Flow<Vec<MerchantRef>>;
+    fn bookings_of(&self, merchant: &MerchantRef, limit: u32) -> Flow<Vec<PastBooking>>;
+    fn bookings_with_key(&self, key: &MerchantKey) -> Flow<Vec<PastBooking>>;
     fn find_duplicates(&self, r: &BookedReceipt) -> Flow<Vec<BookingId>>;
     fn book(&self, r: &BookedReceipt, photo: Option<BlobRef>) -> Flow<BookingId>;
     fn update(&self, id: &BookingId, patch: &ReceiptPatch) -> Flow<()>;
@@ -272,7 +277,8 @@ pub enum OutputMode {
   button in the settings (and `zettel-scan-cli llm-check`) sends a tiny request in each mode and
   proposes the strongest that works.
 - **What is sent:** the OCR text (rebuilt rows), the receipt's photo (cut to the paper, upright,
-  at most `image_megapixels`, by default 1) and the user's category names. Never the QR code's
+  at most `image_megapixels`, by default 1); in the category request (Phase 8) the merchant, the
+  summary, the total, the user's category names and the merchant's category shares. Never the QR code's
   signature, account names or tokens. The photo makes the model's answer better (on the private
   receipts every merchant, date, time and total right, `docs/decisions.md`); the checks still
   compare with the OCR text.
@@ -531,7 +537,64 @@ finds it → update applies) using scripted I/O; Firefly error paths (401, 422 w
 are tested; generated Firefly requests are snapshot-tested; `scan --book --backend jsonl` on a
 photo appends the receipt to a JSONL file.
 
-### Phase 8 — Server (`zettel-scan-server`)
+### Phase 8 — Merchants and categories from the ledger
+A receipt's category comes from the ledger's history: how the user categorized earlier bookings
+at the same merchant, also those booked before zettel-scan (by hand, by a bank import). Its
+shares (Groceries 80%, Household 10%, Drugstore 5%, others 5%) go to the LLM, which picks the
+category of this purchase. Nothing to learn or configure: a merchant the user bought from before
+is known from the first receipt, and every booking counts, also a correction made in the ledger
+later. `Config::merchant_map` goes; `FieldSource::MerchantMap` becomes `Ledger`.
+
+**The merchant is the hard part:** the category is only as good as the merchant whose history it
+comes from, and the merchant is also what is booked (in Firefly: the expense account). The
+ledger's merchant names are the user's or a bank import's (`Billa`, `BILLA DANKT 1234 WIEN`); the
+receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's company name).
+
+- **Merchant keys:** what identifies a receipt's merchant besides its name: the QR code's
+  register id (one till, so one store), the name as read (normalized: case, punctuation, legal
+  forms like `GmbH` or `AG`, and words with digits dropped), and the merchant's VAT id (a whole
+  company; the LLM reads it as printed, a new `vat_id` in its answer, kept only if the OCR text
+  has it). Every booking stores its receipt's keys (`BookedReceipt::merchant_keys`; in Firefly a
+  line of the notes). So a merchant confirmed or corrected on review is found by the next
+  receipt with the same key: the ledger keeps what merchant rules would have.
+- **Resolution** (core, pure, on what the flows read from the ledger), the first that holds:
+  1. The bookings with one of the receipt's keys, tried from the most specific (register id, name
+     as read, VAT id), all name one merchant: that one. (Spar, Eurospar and Interspar may share a
+     VAT id; their tills don't.)
+  2. The normalized name read equals the normalized name of one merchant: that one.
+  3. Merchants similar to the name read (shared words; character trigrams for misreads), above a
+     threshold: the most similar, to review (`MerchantSuggested`, blocking); the others are
+     offered on review.
+  4. Else a new merchant, named as read, to review (`NewMerchant`, blocking).
+- **Category shares:** of the newest 100 bookings of the merchant with a category (those without
+  one don't count). Categories with at least 5% are named, the rest summed up as "others".
+- **Category request:** a second LLM request, text only and short (seconds, not the first's
+  minutes): the merchant, the summary (or items) and total, the shares and the user's categories;
+  the answer is one category. The first request no longer asks for a category. **The category
+  goes to review** (`CategorySuggested`, blocking) if its share is below 5% (also one the
+  merchant never had, or a new one) or the merchant has no booking with a category.
+- **Backends** (`LedgerBackend`, capability `merchant_history`):
+  - `list_merchants() -> Flow<Vec<MerchantRef>>`, `MerchantRef { id, name }` like `AccountRef`
+    (Firefly: the expense accounts; JSON Lines: the merchants booked). `BookedReceipt::merchant`
+    is an existing merchant or a new one's name (Firefly: `destination_id` or `destination_name`).
+  - `bookings_of(merchant, limit)` and `bookings_with_key(key)`, both `-> Flow<Vec<PastBooking>>`,
+    `PastBooking { merchant, category, date }` (Firefly: the expense account's transactions and a
+    search of the notes; **VERIFY** both against the API, and that the search finds a key).
+  - Without the capability every merchant is the name read and every category the LLM's
+    suggestion, to review.
+- **Eval:** a snapshot of the user's ledger (merchants, their bookings' categories and keys) in
+  `fixtures/private/ledger.json`, so that `eval` scores merchant and category without the
+  backend; the expected values gain the ledger's merchant and category.
+- **CLI:** `scan --book` prints the merchant and how it was found (key, name, suggestion), the
+  shares and the category; `--merchant` names an existing merchant or a new one.
+
+**Done when:** unit tests: a register id booked under a merchant finds it whatever the name read;
+a VAT id booked under two merchants decides nothing; a misread name gets the right merchant
+suggested, to review; a category with a share under 5%, and one of a merchant without history, go
+to review, one at 10% does not. `eval` scores merchant and category on the private photos with
+the snapshot of the user's ledger.
+
+### Phase 9 — Server (`zettel-scan-server`)
 - **Upload:** `POST` a photo (authenticated by a token); answers at once with a receipt id.
 - **Job queue** (persistent, survives restarts): QR decoding, OCR, LLM, checks, rules, duplicate
   check; then, if `auto_book` and no blocking review reason, booking with the photo attached;
@@ -546,26 +609,6 @@ photo appends the receipt to a JSONL file.
 **Done when:** a photo uploaded with `curl` is booked into a JSONL file (and a test Firefly) and a
 notification is sent; a doubtful one appears on the review list and is booked once confirmed.
 
-### Phase 9 — Merchant rules learned from the review screen
-Categories come from merchant rules, not from a classifier: most receipts are categorized by their
-merchant alone (Billa → groceries), and a user who rarely corrects a category gives a classifier
-too little to learn from. Each new merchant costs the user one choice; every later receipt of it
-is categorized by the rule. The LLM's suggested category saves picking but never books on its own.
-
-- **Rule keys:** a rule can be keyed by the merchant's **VAT id** (`ATU12345678`, `DE123456789`),
-  the same for all stores of a chain, by the QR code's register id, or by the merchant name the
-  LLM read (normalized). Matched in that order.
-- **Learning a rule** (core, pure): `Config::remember_merchant(receipt: &ParsedReceipt, merchant,
-  category)` adds a rule, or updates the one that matched, keyed by what identifies the merchant
-  best: the VAT id if found, else the LLM's merchant name.
-- **Training store, kept for later:** every booked receipt appends a `TrainingExample { merchant,
-  items, category, booked_at }` to a training store on the server (JSON Lines). It is the data
-  few-shot examples for the LLM or a classifier would need.
-
-**Done when:** unit tests: a rule learned from a receipt with a VAT id matches another store's
-receipt of the same chain; one learned from a receipt without matches the same merchant read with
-other spacing or case; updating a matched rule changes it instead of adding one.
-
 ### Phase 10 — Web app (Dioxus, served by the server)
 - Screens:
   - **Capture:** `<input type="file" accept="image/*" capture="environment">`, downscaled to
@@ -573,17 +616,14 @@ other spacing or case; updating a matched rule changes it instead of adding one.
     local queue (browser storage) and are retried.
   - **Receipts:** the review list, newest first: a summary per receipt (merchant, total, category,
     state), those needing review on top. Nothing disappears on a timer.
-  - **Review:** the fields with source badges (QR / LLM / rule), editable, the photo beside them;
+  - **Review:** the fields with source badges (QR / LLM / ledger), editable, the photo beside them;
     booking or saving the edit.
-    - **Merchant without a rule:** below merchant and category a checkbox, ticked by default,
-      "Always use this for {merchant}"; booking saves the rule (`Config::remember_merchant`).
-    - **Merchant with a rule, category changed:** a choice "Only this receipt" / "Update the
-      rule", both plainly on the screen (nothing on a timer).
+    - **Merchant:** the ledger's merchants to pick from, the suggested ones first, or a new one.
+    - **Category:** the user's categories to pick from, the merchant's shares beside them.
   - **Settings:** backend (Firefly URL + token, test connection; JSONL file + photo folder),
     accounts for cash/debit/credit (from the backend if `AccountMode::FromBackend`), card last-4
     mapping, LLM endpoint (URL, model, output mode with "test connection"; a hosted
-    endpoint only after the warning of §4.5), notifications, auto-book toggle. **Merchants:**
-    the list of merchant rules, to rename, change the category or delete.
+    endpoint only after the warning of §4.5), notifications, auto-book toggle.
   - The UI reads `capabilities()` and adapts: hide attachments/tags/duplicate warnings when
     unsupported; category picker vs free-text field.
 
@@ -609,7 +649,7 @@ from the scanned image.
 ## 6. Extension points to keep open (do NOT implement in v1)
 
 - **Split transactions** by per-item category (the LLM can categorize items).
-- **Few-shot examples** for the LLM from the training store (the user's own booked receipts).
+- **Few-shot examples** for the LLM from the ledger (the user's own booked receipts).
 - **Offline extraction on the phone** (a small on-device model) for users without a server.
 - **More backends:** Actual Budget, hledger/beancount plain-text journals, Nextcloud WebDAV as a
   photo store for backends without attachments (record stores the link).

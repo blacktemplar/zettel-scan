@@ -21,8 +21,9 @@ use zettel_scan_core::{
     qr,
     receipt::{ParsedReceipt, PaymentMethod, ReceiptInput, ReviewReason},
 };
+use zettel_scan_io::{backend::Backend, flows::Io, llm::Llm};
 
-use crate::{book::LedgerReader, llm::Llm, read, read_ocr, rows};
+use crate::{read, read_ocr, rows};
 
 /// How far the items' sum may be off the total for the items to count as read.
 const ITEM_SUM_TOLERANCE: Decimal = Decimal::from_parts(5, 0, 0, false, 2);
@@ -225,14 +226,18 @@ pub(crate) fn run(dir: &Path, llm: Option<&Llm>) -> anyhow::Result<()> {
     let mut gathered: BTreeMap<(String, Mode), Candidates> = BTreeMap::new();
     for root in [dir.to_owned(), dir.join("private")] {
         let ledger_path = root.join("ledger.jsonl");
-        let mut reader = if ledger_path.exists() {
+        let reader = if ledger_path.exists() {
             let path = ledger_path.to_string_lossy().into_owned();
-            LedgerReader::of(Box::new(JsonLinesBackend::new(path, None)))?
+            let backend: Backend = Box::new(JsonLinesBackend::new(path, None));
+            Some(Ledger {
+                backend,
+                io: Io::new()?,
+            })
         } else {
             None
         };
-        let categories = match &mut reader {
-            Some(reader) => reader.categories()?,
+        let categories = match &reader {
+            Some(ledger) => ledger.io.run(ledger.backend.list_categories())?,
             None => Vec::new(),
         };
         for (name, fixture) in fixtures(&root)? {
@@ -249,7 +254,7 @@ pub(crate) fn run(dir: &Path, llm: Option<&Llm>) -> anyhow::Result<()> {
                     let engine = format!("paddle+{model}");
                     let mut parsed = extract_with(&fixture.input, &ocr, answer, mode);
                     let mut second = None;
-                    if let Some(reader) = &mut reader {
+                    if let Some(reader) = &reader {
                         let record = root
                             .join("llm-choice")
                             .join(format!("{name}.{model}.{}.json", mode.name()));
@@ -431,13 +436,20 @@ enum Second {
     },
 }
 
-/// Settles `parsed` with the ledger of `reader`, as `scan --book` does.
+/// A fake ledger and how to read it.
+struct Ledger {
+    backend: Backend,
+    io: Io,
+}
+
+/// Settles `parsed` with `ledger`, as `scan --book` does.
 fn settle(
-    reader: &mut LedgerReader,
+    ledger: &Ledger,
     parsed: &mut ParsedReceipt,
     asked: &Asked<'_>,
 ) -> anyhow::Result<Second> {
-    let (resolution, histories) = reader.resolve(parsed)?;
+    let (resolution, histories) =
+        zettel_scan_io::ledger::resolve(&*ledger.backend, &ledger.io, parsed)?;
     let Some(question) = ledger::question(parsed, &resolution, &histories) else {
         ledger::settle(parsed, resolution, histories, None);
         return Ok(Second::NotNeeded);

@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage, codecs::jpeg::JpegEncoder};
+use image::{DynamicImage, RgbImage};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use zettel_scan_core::{
     config::Config,
@@ -19,11 +19,11 @@ use zettel_scan_core::{
     receipt::{ParsedReceipt, ReceiptInput},
     rows,
 };
+use zettel_scan_io::{llm::Llm, photo};
 use zettel_scan_paddle::Paddle;
 
 mod book;
 mod eval;
-mod http;
 mod llm;
 
 #[derive(Parser)]
@@ -232,7 +232,7 @@ impl Parsing {
     /// # Errors
     ///
     /// If no model is set in either.
-    fn llm(&self, args: &llm::LlmArgs) -> anyhow::Result<llm::Llm> {
+    fn llm(&self, args: &llm::LlmArgs) -> anyhow::Result<Llm> {
         args.llm(self.config()?.llm)?
             .context("no LLM: pass --llm-model or configure [llm]")
     }
@@ -242,11 +242,11 @@ fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Rows { path } => print_rows(&read_ocr(&path)?),
         Command::Ocr { image, models } => {
-            let ocr = models.load()?.recognize(&open_image(&image)?)?;
+            let ocr = models.load()?.recognize(&photo::open(&image)?)?;
             print_json(&ocr)
         }
         Command::Qr { image } => {
-            for payload in zettel_scan_qr::decode_image(&open_image(&image)?) {
+            for payload in zettel_scan_qr::decode_image(&photo::open(&image)?) {
                 println!("{payload}");
             }
             Ok(())
@@ -261,7 +261,7 @@ fn main() -> anyhow::Result<()> {
             booking.check()?;
             let llm = parsing.llm(&args)?;
             let reader = models.load()?;
-            let image = open_image(&image)?;
+            let image = photo::open(&image)?;
             let start = Instant::now();
             let (ocr, receipt) = reader.recognize_receipt(&image)?;
             let ocr_time = start.elapsed();
@@ -270,9 +270,9 @@ fn main() -> anyhow::Result<()> {
                 qr_payloads: zettel_scan_qr::decode_image(&image),
                 captured_at: None,
             };
-            let megapixels = llm.config.image_megapixels;
+            let megapixels = llm.image_megapixels();
             let image_url = (megapixels > 0.0)
-                .then(|| llm::image_url(&receipt, megapixels))
+                .then(|| photo::data_url(&receipt, megapixels))
                 .transpose()?;
             let config = parsing.config()?;
             let categories = book::categories(&booking, &config)?;
@@ -293,7 +293,7 @@ fn main() -> anyhow::Result<()> {
                 llm_model: llm.config.model.clone(),
                 qr_code: !input.qr_payloads.is_empty(),
             };
-            book::scan(&booking, &config, parsed, source, jpeg(&receipt)?)
+            book::scan(&booking, &config, parsed, source, photo::jpeg(&receipt)?)
         }
         Command::Llm {
             path,
@@ -343,7 +343,7 @@ fn main() -> anyhow::Result<()> {
 fn report(
     input: &ReceiptInput,
     ocr_time: Option<Duration>,
-    llm: &llm::Llm,
+    llm: &Llm,
     image_url: Option<&str>,
     categories: &[String],
     parsing: &Parsing,
@@ -379,34 +379,6 @@ fn read(path: &Path) -> anyhow::Result<String> {
 fn read_ocr(path: &Path) -> anyhow::Result<OcrResult> {
     serde_json::from_str(&read(path)?).with_context(|| format!("parsing {}", path.display()))
 }
-
-/// Opens the image at `path`, turned upright by its EXIF orientation (phone photos are often
-/// stored sideways).
-fn open_image(path: &Path) -> anyhow::Result<DynamicImage> {
-    let context = || format!("reading the image {}", path.display());
-    let mut decoder = ImageReader::open(path)
-        .with_context(context)?
-        .with_guessed_format()
-        .with_context(context)?
-        .into_decoder()
-        .with_context(context)?;
-    let orientation = decoder.orientation().with_context(context)?;
-    let mut image = DynamicImage::from_decoder(decoder).with_context(context)?;
-    image.apply_orientation(orientation);
-    Ok(image)
-}
-
-/// `image` as a JPEG.
-fn jpeg(image: &RgbImage) -> anyhow::Result<Vec<u8>> {
-    let mut jpeg = Vec::new();
-    JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
-        .encode_image(image)
-        .context("encoding the photo as JPEG")?;
-    Ok(jpeg)
-}
-
-/// The quality of the JPEGs made of photos (for the LLM and the booking).
-const JPEG_QUALITY: u8 = 85;
 
 fn print_json(value: &impl serde::Serialize) -> anyhow::Result<()> {
     println!("{}", serde_json::to_string_pretty(value)?);

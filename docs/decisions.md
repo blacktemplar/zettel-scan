@@ -896,3 +896,70 @@ runs.
   receipts went to review), once per name, since the name read is then a key.
 - **An expected value corrected:** the dm receipt (food pouches, chocolate) is Groceries, as the
   model said, not dm's usual Drugstore: what was bought decides.
+
+## 2026-12-13: The server (Phase 9; VERIFY axum, ntfy)
+
+- **axum 0.8.9** (VERIFY, docs.rs): current (released 2026-04), maintained, no advisories
+  (`cargo audit`). Paths are `/{id}`. Its extractors take at most 2 MB by default
+  (`DefaultBodyLimit`), too little for a phone's photo: the upload route takes 32 MiB.
+- **`zettel-scan-io`**, a crate of its own: the CLI's I/O (photos decoded upright and encoded,
+  the LLM's streamed requests, flows run on files and HTTP, the configured backend, the ledger
+  look-up) moved there, so that CLI and server run the same code; library errors as a
+  `thiserror` enum. The CLI keeps its dry run as a wrapper around the shared executor.
+- **Blocking I/O on threads, not async flows:** one worker thread reads the receipts, one at a
+  time, oldest first (OCR and the LLM each take the CPU); booking, edits and retries run on
+  tokio's blocking threads, so the API answers them with the result (booked, or the backend's
+  error). Backend writes take a lock, so that a duplicate check sees the booking before it. The
+  blocking HTTP clients are built and dropped outside the runtime.
+- **Receipts as files, no database:** a directory per receipt (`upload`, `receipt.jpg`,
+  `receipt.json`), the record replaced atomically (written aside, renamed). A user has hundreds
+  of receipts a year; the list reads every record (an index when that gets slow). After a stop,
+  a receipt being read is read again; one being booked fails ("may have been booked"), and
+  booking it again checks for a duplicate.
+- **States:** queued, reading, needs review, booking, booked, failed. A failed receipt keeps
+  what was read, so that it can be edited and booked, or retried (read again if it was not
+  read, else booked if it may be). A receipt goes to review with a blocking reason, a booking
+  of the same day and amount (unless confirmed), or `auto_book` off; confirming books it
+  whatever its reasons. A value missing for the booking (such as no account for the payment
+  method) fails it when read and refuses its confirmation (`422`).
+- **Configuration:** `auto_book` (default off) and `notify` join `Config`: settings of the user,
+  which the web app's settings (Phase 10) will edit. Where the server listens, its data, the
+  models and its address are command-line options. **Secrets** come from the environment, the
+  CLI's names plus `ZETTEL_SCAN_TOKEN` (the API) and `ZETTEL_SCAN_NTFY_TOKEN`; writable secret
+  storage comes when the settings edit them.
+- **Authentication:** one bearer token (at least 16 characters, compared in constant time);
+  plain HTTP, behind a reverse proxy with TLS. A browser's login (Phase 10) is decided then.
+- **ntfy** (VERIFY, docs.ntfy.sh, "Publish as JSON", "Access tokens"): a JSON message
+  (`topic`, `title`, `message`, `click`) posted to the server's root URL with its slash, not to
+  the topic's; an access token as `Authorization: Bearer`. JSON, since a title with umlauts in
+  a header needs RFC 2047 encoding where a client sends no UTF-8. Tested against a fake
+  listener only, not a real ntfy.
+  Only receipts the worker read are notified, not the user's own actions.
+- **Not yet:** an LLM answer that does not parse fails the receipt (retry asks
+  again) instead of `LlmAnswerInvalid`. The ledger's merchants, categories and accounts for the
+  review screen come with Phase 10.
+- **End to end** (qwen3.5:9b on the host's CPU, minutes per receipt under load; photos posted
+  with `curl`, a fake ntfy): into a JSON Lines copy of the fake ledger, a Spar receipt went to
+  review (the LLM picked `SPAR Gourmet` among the candidates), was corrected to `Spar` and
+  booked once confirmed, with its keys and photo; the next receipt of that shop was found by its
+  key and booked by itself; a Hofer receipt whose year was misread (2027) went to review. Into
+  the dummy Firefly: two receipts booked by themselves with their photos attached, a booked
+  one's category edited (Firefly changed), a Hofer receipt over a year old to review and booked
+  once confirmed. Each receipt read was notified.
+
+## 2026-12-13: Hosted LLM endpoints refused unless accepted (§4.5)
+
+- `LlmConfig` gains `hosted` (the user accepts that receipt text goes to an endpoint not on a
+  private network) and `hosted_photo` (the photo too). Without `hosted` such an endpoint is
+  refused when the LLM is set up, so by the CLI and the server alike (`zettel-scan-io`); a
+  hosted endpoint without `hosted_photo` gets the text only.
+- **Private** by the host's text (core, pure): loopback, RFC 1918, link-local, IPv6 unique
+  local, Tailscale's 100.64.0.0/10, IPv4-mapped IPv6 by its IPv4; `localhost`, names without a
+  dot (a container's, the LAN's search domain), and `.local`, `.localhost`, `.internal`,
+  `.lan`, `.home.arpa`, `.ts.net` (Tailscale's MagicDNS). Any other name is resolved, private
+  if all its addresses are, so that a user's own domain on the LAN needs no `hosted`. A name
+  that does not resolve is refused, since it cannot be told, unless `hosted`. A guard against
+  sending receipts somewhere by mistake, not against an attacker's DNS.
+- WireGuard has no range of its own; its usual addresses are RFC 1918 ones.
+- The warning before setting `hosted` belongs to the settings screen (Phase 10); until then
+  the error says what is sent and how to accept it.

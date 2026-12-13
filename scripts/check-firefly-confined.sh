@@ -9,7 +9,7 @@ found=$(git grep -il firefly -- . \
     ':!crates/zettel-scan-core/src/backends/firefly/' \
     ':!crates/zettel-scan-core/src/backends.rs' \
     ':!crates/zettel-scan-core/src/config.rs' \
-    ':!crates/zettel-scan-cli/src/book.rs' \
+    ':!crates/zettel-scan-io/src/backend.rs' \
     ':!.devcontainer/' \
     ':!scripts/seed-firefly-dev.py' \
     ':!.pre-commit-config.yaml' \

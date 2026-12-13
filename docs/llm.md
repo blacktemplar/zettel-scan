@@ -2,8 +2,7 @@
 
 A model reads the receipt's OCR text and answers in JSON; see `PLAN.md` §4.5 and Phase 6. Any
 server speaking the OpenAI chat completions API works: llama.cpp's server, Ollama, vLLM, LM
-Studio, LocalAI, or a hosted API (which receives the receipt's text and, unless turned off, its
-photo: see `PLAN.md` §4.5).
+Studio, LocalAI, or a hosted API (see *Hosted endpoints* below).
 
 ## Trying it with the CLI
 
@@ -68,9 +67,25 @@ output = "json_schema"        # or "json_object", "prompt"
 # prompt = "..."              # replaces the built-in instruction
 # items = true                # the items instead of a summary (slow)
 # image_megapixels = 0        # no photo (default 1)
+# hosted = true               # accept sending receipt text to a server not on a private network
+# hosted_photo = true         # .. and the photo
 ```
 
 The command line's `--llm-*` options override these.
+
+## Hosted endpoints
+
+Receipt text tells where the user shops, what they buy and their card's last digits, so it
+stays on a private network unless the user accepts otherwise. An endpoint whose host is not on
+one is refused (by the CLI and the server alike) unless `hosted = true` (`--llm-hosted`), and
+gets the receipt's photo only with `hosted_photo = true` too (`--llm-hosted-photo`): a photo can
+show more than the receipt.
+
+Private are loopback, RFC 1918, IPv6 unique local and link-local addresses, Tailscale's
+(100.64.0.0/10), `localhost`, names without a dot (e.g. a container's), and names under
+`.local`, `.localhost`, `.internal`, `.lan`, `.home.arpa` and `.ts.net`. Another name is
+resolved: private if all its addresses are; one that does not resolve is refused unless
+`hosted = true`.
 
 ## What the model is asked
 

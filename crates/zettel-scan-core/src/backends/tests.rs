@@ -214,6 +214,34 @@ fn a_patch_changes_only_what_it_sets() {
     );
 }
 
+#[test]
+fn the_patch_to_an_edited_booking_holds_what_changed() {
+    let booked = BookedBuilder::new().category("Food").build();
+    let edited = BookedBuilder::new()
+        .amount("2.00")
+        .category("Household")
+        .build();
+
+    let patch = booked.patch_to(&edited);
+
+    assert_eq!(
+        patch,
+        ReceiptPatch {
+            amount: Some(amount("2.00")),
+            category: Some("Household".to_owned()),
+            ..ReceiptPatch::default()
+        }
+    );
+    assert_eq!(booked.patched(&patch), edited);
+}
+
+#[test]
+fn the_patch_to_the_same_booking_is_empty() {
+    let booked = BookedBuilder::new().category("Food").build();
+
+    assert_eq!(booked.patch_to(&booked), ReceiptPatch::default());
+}
+
 /// What every backend must do, run against `backend` with `perform` doing the I/O: a booked
 /// receipt is found as a duplicate of the same day and amount, and an update changes it.
 pub(crate) fn contract(backend: &dyn LedgerBackend, mut perform: impl FnMut(IoOp) -> IoResult) {

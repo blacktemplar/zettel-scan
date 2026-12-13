@@ -1,0 +1,19 @@
+[package]
+name = "zettel-scan-io"
+description = "The I/O around zettel-scan's core: photos, the LLM's and the backends' requests, flows run on files and HTTP."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+base64.workspace = true
+image.workspace = true
+reqwest.workspace = true
+thiserror.workspace = true
+zettel-scan-core.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true

@@ -1,29 +1,14 @@
-//! Asking an LLM to read a receipt: the endpoint's settings from the configuration and the
-//! command line, the request sent with `reqwest`.
+//! The LLM's settings from the configuration and the command line, and checking an endpoint.
 
 use std::{
-    env,
-    io::{self, BufRead, BufReader, IsTerminal},
-    time::{Duration, Instant},
+    io::{self, IsTerminal},
+    time::Duration,
 };
 
-use anyhow::{Context, bail};
-use base64::prelude::{BASE64_STANDARD, Engine as _};
+use anyhow::bail;
 use clap::{Args, ValueEnum};
-use image::{
-    RgbImage,
-    imageops::{self, FilterType},
-};
-use zettel_scan_core::{
-    http::HttpRequest,
-    llm::{
-        self, AnswerError, ChoiceAnswer, ChoiceInput, LlmAnswer, LlmConfig, OutputMode, Reply,
-        ReplyStream, Usage,
-    },
-};
-
-/// The environment variable holding the LLM API's key, if it needs one.
-const API_KEY_VAR: &str = "ZETTEL_SCAN_LLM_API_KEY";
+use zettel_scan_core::llm::{self, LlmConfig, OutputMode};
+use zettel_scan_io::llm::Llm;
 
 /// The LLM's settings on the command line; each overrides the configuration's `[llm]`.
 #[derive(Args)]
@@ -57,6 +42,13 @@ pub(crate) struct LlmArgs {
     /// The model must read images.
     #[arg(long = "llm-image", value_name = "MEGAPIXELS")]
     pub(crate) image_megapixels: Option<f32>,
+    /// You accept that receipt text (shops, purchases, card digits) is sent to an endpoint not
+    /// on a private network: `hosted` of the configuration.
+    #[arg(long = "llm-hosted")]
+    hosted: bool,
+    /// You accept that the photo is sent to such an endpoint too: `hosted_photo`.
+    #[arg(long = "llm-hosted-photo")]
+    hosted_photo: bool,
     /// How long to wait for the answer to start, and then for each piece of it, in seconds.
     #[arg(long = "llm-timeout", default_value_t = 600)]
     timeout: u64,
@@ -82,41 +74,6 @@ impl From<Output> for OutputMode {
     }
 }
 
-/// What an LLM answered, how long it took, and the tokens it took if the server counted them.
-pub(crate) struct Asked<T> {
-    pub(crate) answer: T,
-    pub(crate) elapsed: Duration,
-    pub(crate) usage: Option<Usage>,
-}
-
-impl<T> Asked<T> {
-    /// The time and tokens, e.g. `12.3 s, 950 (900 cached) + 80 tokens`.
-    pub(crate) fn cost(&self) -> String {
-        let time = format!("{:.1} s", self.elapsed.as_secs_f32());
-        match self.usage {
-            Some(usage) => {
-                let cached = usage
-                    .cached_tokens
-                    .filter(|&cached| cached > 0)
-                    .map(|cached| format!(" ({cached} cached)"))
-                    .unwrap_or_default();
-                format!(
-                    "{time}, {}{cached} + {} tokens",
-                    usage.prompt_tokens, usage.completion_tokens
-                )
-            }
-            None => time,
-        }
-    }
-}
-
-/// An LLM endpoint to ask.
-pub(crate) struct Llm {
-    pub(crate) config: LlmConfig,
-    api_key: Option<String>,
-    client: reqwest::blocking::Client,
-}
-
 impl LlmArgs {
     /// The LLM of `configured` with the command line's settings over it; `None` if no model is
     /// set in either.
@@ -133,6 +90,8 @@ impl LlmArgs {
                 prompt: None,
                 items: false,
                 image_megapixels: llm::DEFAULT_IMAGE_MEGAPIXELS,
+                hosted: false,
+                hosted_photo: false,
             },
             (None, None) => return Ok(None),
         };
@@ -154,119 +113,28 @@ impl LlmArgs {
         if self.items {
             config.items = true;
         }
+        if self.hosted {
+            config.hosted = true;
+        }
+        if self.hosted_photo {
+            config.hosted_photo = true;
+        }
         if let Some(temperature) = self.temperature {
             config.temperature = Some(temperature);
         }
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(self.timeout))
-            .build()
-            .context("creating the HTTP client")?;
-        Ok(Some(Llm {
-            config,
-            api_key: env::var(API_KEY_VAR).ok().filter(|key| !key.is_empty()),
-            client,
-        }))
-    }
-}
-
-impl Llm {
-    /// What the model reads on the receipt `text`, with its photo if `image_url` is given
-    /// ([`image_url`]), choosing among `categories` if any.
-    pub(crate) fn read(
-        &self,
-        text: &str,
-        image_url: Option<&str>,
-        categories: &[String],
-    ) -> anyhow::Result<Asked<LlmAnswer>> {
-        self.ask(&llm::request_with_image(
-            &self.config,
-            self.api_key.as_deref(),
-            text,
-            image_url,
-            categories,
-        ))
-    }
-
-    /// The model's choice of merchant and category (the second request, PLAN.md Phase 8).
-    pub(crate) fn choose(&self, input: &ChoiceInput) -> anyhow::Result<Asked<ChoiceAnswer>> {
-        let request = llm::choice_request(&self.config, self.api_key.as_deref(), input);
-        self.call(&request, |reply| llm::choice_answer(&reply.content))
-    }
-
-    /// The model's answer to `request`.
-    pub(crate) fn ask(&self, request: &HttpRequest) -> anyhow::Result<Asked<LlmAnswer>> {
-        self.call(request, |reply| llm::answer(&reply.content))
-    }
-
-    /// Sends `request` and reads its reply with `read`.
-    fn call<T, E>(
-        &self,
-        request: &HttpRequest,
-        read: impl FnOnce(&Reply) -> Result<T, E>,
-    ) -> anyhow::Result<Asked<T>>
-    where
-        E: std::error::Error + Send + Sync + 'static,
-    {
-        let start = Instant::now();
-        let reply = self
-            .send(request)
-            .with_context(|| format!("asking {}", self.config.model))?;
-        let elapsed = start.elapsed();
-        let answer =
-            read(&reply).with_context(|| format!("reading the answer of {}", self.config.model))?;
-        Ok(Asked {
-            answer,
-            elapsed,
-            usage: reply.usage,
-        })
-    }
-
-    /// Sends `request` and reads the streamed reply, showing on a terminal how far it got.
-    fn send(&self, request: &HttpRequest) -> anyhow::Result<Reply> {
-        let response = crate::http::build(&self.client, request, |_| None)?
-            .send()
-            .with_context(|| format!("sending a request to {}", request.url))?;
-        let status = response.status();
-        if !status.is_success() {
-            let body = response.text().unwrap_or_default();
-            return Err(AnswerError::Status {
-                status: status.as_u16(),
-                body,
-            }
-            .into());
+        let model = config.model.clone();
+        let mut llm = Llm::new(config, Duration::from_secs(self.timeout))?;
+        if io::stderr().is_terminal() {
+            llm = llm.on_progress(Box::new(move |progress| match progress {
+                Some(progress) => eprint!(
+                    "\r{model}: {} thinking, {} answer tokens",
+                    progress.thinking, progress.message
+                ),
+                None => eprintln!(),
+            }));
         }
-        let show = io::stderr().is_terminal();
-        let mut stream = ReplyStream::default();
-        for line in BufReader::new(response).lines() {
-            let line = line.with_context(|| format!("reading the response of {}", request.url))?;
-            stream.read_line(&line)?;
-            if show {
-                let progress = stream.progress();
-                eprint!(
-                    "\r{}: {} thinking, {} answer tokens",
-                    self.config.model, progress.thinking, progress.message
-                );
-            }
-        }
-        if show {
-            eprintln!();
-        }
-        Ok(stream.finish()?)
+        Ok(Some(llm))
     }
-}
-
-/// `image` scaled down to at most `megapixels` (never up) as a JPEG `data:` URL.
-pub(crate) fn image_url(image: &RgbImage, megapixels: f32) -> anyhow::Result<String> {
-    let (width, height) = image.dimensions();
-    let pixels = f64::from(width) * f64::from(height);
-    let scale = (f64::from(megapixels) * 1e6 / pixels).sqrt().min(1.0);
-    // Rounded down, at least a pixel: the result is in 1..=width (height).
-    let side = |length: u32| ((f64::from(length) * scale) as u32).max(1);
-    let scaled = imageops::resize(image, side(width), side(height), FilterType::Triangle);
-    Ok(format!(
-        "data:image/jpeg;base64,{}",
-        BASE64_STANDARD.encode(crate::jpeg(&scaled)?)
-    ))
 }
 
 /// The receipt `llm-check` sends.
@@ -283,7 +151,7 @@ pub(crate) fn check(mut llm: Llm) -> anyhow::Result<()> {
             .to_possible_value()
             .map(|value| value.get_name().to_owned())
             .unwrap_or_default();
-        let request = llm::request(&llm.config, llm.api_key.as_deref(), CHECK_RECEIPT, &[]);
+        let request = llm::request(&llm.config, llm.api_key(), CHECK_RECEIPT, &[]);
         match llm.ask(&request) {
             Ok(asked) => {
                 let right = asked.answer.total.as_deref() == Some("1,49");

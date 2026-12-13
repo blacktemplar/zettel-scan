@@ -32,6 +32,14 @@ pub struct Config {
     /// The tag of booked receipts (default `receipt-auto`); empty: none.
     #[serde(default = "default_tag")]
     pub tag: String,
+    /// Whether the server books a receipt with nothing to review by itself; else every receipt
+    /// waits for the user's review (the default).
+    #[serde(default)]
+    pub auto_book: bool,
+    /// Where the server tells the user of a receipt booked or waiting for review; `None`:
+    /// nowhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<NotifyConfig>,
 }
 
 impl Default for Config {
@@ -43,6 +51,8 @@ impl Default for Config {
             llm: None,
             backend: None,
             tag: default_tag(),
+            auto_book: false,
+            notify: None,
         }
     }
 }
@@ -67,6 +77,19 @@ pub enum BackendConfig {
     Firefly {
         /// Its URL, such as `https://firefly.example.org`.
         base_url: String,
+    },
+}
+
+/// Where notifications are sent, with its settings (secrets are not part of it).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum NotifyConfig {
+    /// An ntfy server's topic; its access token, if it needs one, is a secret.
+    Ntfy {
+        /// The server's URL, such as `https://ntfy.sh`.
+        url: String,
+        /// The topic: whoever knows it on a public server can read the notifications.
+        topic: String,
     },
 }
 
@@ -171,6 +194,8 @@ mod tests {
         assert!(config.accounts.is_empty());
         assert_eq!(config.backend, None);
         assert_eq!(config.tag, "receipt-auto");
+        assert!(!config.auto_book);
+        assert_eq!(config.notify, None);
     }
 
     #[test]
@@ -214,6 +239,8 @@ mod tests {
             "accounts": { "cash": { "id": "1", "name": "Wallet" } },
             "backend": { "kind": "json_lines", "path": "receipts.jsonl", "photo_dir": "photos" },
             "tag": "",
+            "auto_book": true,
+            "notify": { "kind": "ntfy", "url": "https://ntfy.example.org", "topic": "receipts" },
         });
 
         let config: Config = serde_json::from_value(json.clone()).unwrap();

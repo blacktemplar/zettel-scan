@@ -76,6 +76,8 @@ docs.rs
 doc.rust-lang.org
 # Firefly III's, whose API PLAN.md says to check
 docs.firefly-iii.org
+# ntfy's, for the server's notifications (Phase 9)
+docs.ntfy.sh
 # the German DSFinV-K specification (receipt QR code format)
 kassensichv.com
 # PaddleOCR's models (PP-OCRv5 Latin text detection and recognition)

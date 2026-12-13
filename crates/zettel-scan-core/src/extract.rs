@@ -94,6 +94,7 @@ pub fn extract(
         .into();
     ParsedReceipt {
         merchant,
+        merchant_keys: Vec::new(),
         date,
         total,
         currency,

@@ -5,8 +5,9 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    backends::tests::contract,
+    backends::tests::{contract, history_contract},
     flow::{IoOp, IoResult},
+    ledger::{Merchant, MerchantRef},
     receipt::LineItem,
     test_support::{BookedBuilder, amount, run_scripted},
 };
@@ -74,6 +75,8 @@ fn decode(text: &str) -> String {
 struct FakeFirefly {
     /// Transaction id, journal id, split.
     transactions: Vec<(String, String, Map<String, Value>)>,
+    /// The expense accounts' names, their ids counting from 1.
+    expense_accounts: Vec<String>,
 }
 
 impl FakeFirefly {
@@ -87,7 +90,8 @@ impl FakeFirefly {
                 let Body::Json(body) = &request.body else {
                     panic!()
                 };
-                let split = body["transactions"][0].as_object().unwrap().clone();
+                let mut split = body["transactions"][0].as_object().unwrap().clone();
+                self.set_destination(&mut split);
                 let id = (self.transactions.len() + 1).to_string();
                 let journal = format!("{id}0");
                 self.transactions.push((id.clone(), journal.clone(), split));
@@ -108,12 +112,45 @@ impl FakeFirefly {
                 split.extend(fields);
                 response(200, &self.group(id))
             }
+            (Method::Get, ["accounts"]) => {
+                assert_eq!(query, "type=expense&page=1");
+                let data: Vec<Value> = (self.expense_accounts.iter().enumerate())
+                    .map(|(index, name)| {
+                        json!({ "id": (index + 1).to_string(),
+                                "attributes": { "name": name, "notes": null } })
+                    })
+                    .collect();
+                response(200, &json!({ "data": data }))
+            }
+            (Method::Get, ["accounts", account, "transactions"]) => {
+                let mut data: Vec<Value> = self
+                    .transactions
+                    .iter()
+                    .filter(|(_, _, split)| split["destination_id"] == json!(account))
+                    .map(|(id, _, _)| self.group(id)["data"].clone())
+                    .collect();
+                data.reverse();
+                response(200, &json!({ "data": data }))
+            }
             (Method::Get, ["search", "transactions"]) => {
                 let query = query
                     .split('&')
                     .find_map(|pair| pair.strip_prefix("query="))
                     .map(decode)
                     .unwrap();
+                if let Some(phrase) = query.strip_prefix("type:withdrawal notes_contains:") {
+                    // as Firefly: the phrase anywhere in the notes
+                    let phrase = phrase.trim_matches('"');
+                    let data: Vec<Value> = self
+                        .transactions
+                        .iter()
+                        .filter(|(_, _, split)| {
+                            split["notes"].as_str().unwrap_or("").contains(phrase)
+                        })
+                        .map(|(id, _, _)| self.group(id)["data"].clone())
+                        .collect();
+                    return response(200, &json!({ "data": data }));
+                }
                 let term = |name: &str| {
                     query
                         .split(' ')
@@ -142,6 +179,35 @@ impl FakeFirefly {
         }
     }
 
+    /// Names `split`'s expense account by id and name, created if new, as Firefly does.
+    fn set_destination(&mut self, split: &mut Map<String, Value>) {
+        let id = match (split.get("destination_id"), split.get("destination_name")) {
+            (Some(id), _) => id.as_str().unwrap().to_owned(),
+            (None, Some(name)) => {
+                let name = name.as_str().unwrap().to_owned();
+                let index = match self
+                    .expense_accounts
+                    .iter()
+                    .position(|other| *other == name)
+                {
+                    Some(index) => index,
+                    None => {
+                        self.expense_accounts.push(name);
+                        self.expense_accounts.len() - 1
+                    }
+                };
+                (index + 1).to_string()
+            }
+            (None, None) => panic!("no destination"),
+        };
+        let index: usize = id.parse().unwrap();
+        split.insert("destination_id".to_owned(), json!(id));
+        split.insert(
+            "destination_name".to_owned(),
+            json!(self.expense_accounts[index - 1]),
+        );
+    }
+
     fn find(&self, id: &str) -> Option<usize> {
         self.transactions
             .iter()
@@ -161,6 +227,74 @@ fn keeps_the_contract() {
     let mut firefly = FakeFirefly::default();
 
     contract(&backend(), |op| firefly.perform(op));
+}
+
+#[test]
+fn keeps_the_history_contract() {
+    let mut firefly = FakeFirefly::default();
+
+    history_contract(&backend(), |op| firefly.perform(op));
+}
+
+#[test]
+fn books_to_an_existing_merchant_by_its_id_with_the_keys_in_the_notes() {
+    let receipt = BookedBuilder::new()
+        .merchant(Merchant::Existing(MerchantRef {
+            id: "6".to_owned(),
+            name: "Spar".to_owned(),
+        }))
+        .key("name: spar supermarkt")
+        .key("vat: ATU13585627")
+        .build();
+
+    let (ops, _) = run_scripted(backend().book(&receipt, None), [created()]);
+
+    let split = &json_body(&ops[0])["transactions"][0];
+    assert_eq!(split["destination_id"], "6");
+    assert!(split.get("destination_name").is_none());
+    assert_eq!(
+        split["notes"],
+        "zettel-scan name: spar supermarkt\nzettel-scan vat: ATU13585627\n\
+         parsed-by: zettel-scan 0.1.0 (test), receipt r1"
+    );
+}
+
+#[test]
+fn lists_the_expense_accounts_with_the_keys_in_their_notes() {
+    let notes = "Supermarket\nzettel-scan vat: ATU13585627\nzettel-scan name:\nzettel-scan x";
+    let accounts = json!({ "data": [
+        { "id": "6", "attributes": { "name": "Spar", "notes": notes } },
+        { "id": "7", "attributes": { "name": "OMV", "notes": null } },
+    ] });
+
+    let (ops, merchants) = run_scripted(backend().list_merchants(), [response(200, &accounts)]);
+
+    assert_eq!(
+        request(&ops[0]).url,
+        "https://ff.test/api/v1/accounts?type=expense&page=1"
+    );
+    let merchants = merchants.unwrap();
+    assert_eq!(merchants[0].merchant.name, "Spar");
+    assert_eq!(merchants[0].keys, ["vat: ATU13585627".parse().unwrap()]);
+    assert!(merchants[1].keys.is_empty());
+}
+
+#[test]
+fn asks_for_a_merchants_newest_withdrawals() {
+    let spar = MerchantRef {
+        id: "6".to_owned(),
+        name: "Spar".to_owned(),
+    };
+
+    let (ops, _) = run_scripted(
+        backend().bookings_of(&spar, 100),
+        [response(200, &json!({ "data": [] }))],
+    );
+
+    assert_eq!(
+        request(&ops[0]).url,
+        "https://ff.test/api/v1/accounts/6/transactions?type=withdrawal&limit=100"
+    );
 }
 
 #[test]

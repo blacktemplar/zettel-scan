@@ -4,7 +4,7 @@ use jiff::civil::DateTime;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-use crate::{backends::BookingId, ocr::OcrResult};
+use crate::{backends::BookingId, ledger::MerchantKey, ocr::OcrResult};
 
 /// Everything captured of one receipt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -19,7 +19,11 @@ pub struct ReceiptInput {
 /// What the pipeline extracted from a receipt.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParsedReceipt {
+    /// The merchant's name as read.
     pub merchant: Field<String>,
+    /// What identifies the merchant besides its name, most specific first.
+    #[serde(default)]
+    pub merchant_keys: Vec<MerchantKey>,
     pub date: Field<DateTime>,
     pub total: Field<Decimal>,
     /// ISO 4217 code: the receipt's, else the configured one.

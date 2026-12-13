@@ -34,6 +34,9 @@ for a read, `FileWritten` for a write, `Http(response)` whatever its status) or
 | `find_duplicates` | bookings of the same day, amount and currency |
 | `book` | books a `BookedReceipt`, with the photo if the backend keeps attachments |
 | `update` | applies a `ReceiptPatch` to a booking |
+| `list_merchants` | the ledger's merchants (`MerchantRef`: id and name), with the keys the user gave them |
+| `bookings_of` | a merchant's newest bookings (by date), newest first: merchant and category |
+| `bookings_with_key` | bookings of receipts with a merchant key, at least one per merchant they are booked to |
 
 What the backend does not support fails with `FlowError::Unsupported` or yields nothing; the UI
 reads `capabilities()` first and hides what is missing.
@@ -46,6 +49,12 @@ reads `capabilities()` first and hides what is missing.
 | `duplicate_search` | `find_duplicates` searches |
 | `update` | `update` changes bookings |
 | `tags` | the booking's tags are kept |
+| `merchant_history` | the last three methods work: a receipt's merchant and category come from the ledger (PLAN.md Phase 8) |
+
+A `BookedReceipt`'s merchant is one of the ledger's (`Merchant::Existing`, by its id) or a new one
+by name (`Merchant::New`). Its `merchant_keys` (`ledger::MerchantKey`: `register: ..`,
+`name: ..`, `vat: ..`) must be kept with the booking and found again by `bookings_with_key`, as a
+whole: `name: spar` must not find a booking with `name: spar markt`.
 
 A `BookedReceipt` is made from a parsed receipt and the user's edits by `BookedReceipt::new`: it
 needs a merchant, date, total and account (the edited one, else the card's from
@@ -73,7 +82,9 @@ One JSON object per line, only ever appended:
 ```
 
 A booking's id is the platform's receipt id; its photo is written first, so a booking never
-points to a photo that is missing. A patch changes the fields it names; `jsonl::bookings` reads a
+points to a photo that is missing. A merchant's id is its name; merchants have no keys of their
+own, a booking's are in its `merchant_keys`. A booking written before merchant keys has none, its
+merchant a new one by name. A patch changes the fields it names; `jsonl::bookings` reads a
 file and applies the patches in order. `zettel-scan-cli export receipts.jsonl` prints the bookings
 as CSV.
 
@@ -91,8 +102,9 @@ lists the asset accounts (with the ids `accounts` and `card_last4_map` need) and
 reading only.
 
 - `book`: `POST /api/v1/transactions`, a withdrawal from the account (`source_id`) to the merchant
-  (`destination_name`, an expense account created if new), with the category by name (created if
-  new), the tags, the items and what read the receipt in the notes, and the receipt id as
+  (an existing expense account by `destination_id`, a new one by `destination_name`, which
+  Firefly creates), with the category by name (created if new), the tags, the items, the merchant
+  keys and what read the receipt in the notes, and the receipt id as
   `external_id`; `error_if_duplicate_hash`, so a repeated request is refused, and the user's rules
   applied. Then the photo: `POST /api/v1/attachments` for the new journal, and
   `POST /api/v1/attachments/{id}/upload` with the JPEG. If attaching fails, the flow fails with
@@ -103,8 +115,21 @@ reading only.
 - `update`: reads the transaction for its journal id (404: `UnknownBooking`), then
   `PUT /api/v1/transactions/{id}` with the changed fields.
 - `list_accounts` (asset accounts) and `list_categories` read every page.
+- Merchants are the expense accounts (`list_merchants`: `GET /api/v1/accounts?type=expense`,
+  every page). Merchant keys are lines `zettel-scan <key>` in the notes: a booking's, written with
+  it, and an expense account's, written by the user (e.g. `zettel-scan name: XY Gastronomie
+  GmbH`, `zettel-scan vat: ATU13585627`); other lines are ignored.
+- `bookings_of`: `GET /api/v1/accounts/{id}/transactions?type=withdrawal&limit=..`, which gives
+  the newest first (checked on 6.7.17).
+- `bookings_with_key`: `GET /api/v1/search/transactions` with `type:withdrawal
+  notes_contains:"zettel-scan <key>"`, at most 100; the search finds the text inside longer lines
+  too, so only bookings with the whole line count.
 - A refusal is `FlowError::Rejected` with Firefly's message and the validation errors per field
   (422); 401 says to check the token.
+
+Tests against the dev container's dummy Firefly III (`.devcontainer/README.md`, seeded by
+`scripts/seed-firefly-dev.py`) are ignored by default: `cargo test -p zettel-scan-cli --
+--ignored`.
 
 `scan --book --dry-run` performs the reads (the duplicate search) and prints the first request
 that writes, without its headers; it stops there, as the next ones need its response.
@@ -137,6 +162,7 @@ zettel-scan-cli book <id> --config c.toml --confirm --merchant BIPA --category D
 2. If it needs an operation that `IoOp` lacks, add it to `IoOp` and
    `IoResult`, with a primitive flow in `flow`, and teach the platforms to perform it.
 3. Its tests: `backends::tests::contract(&backend, perform)` (book, find the booking as a
-   duplicate, update it), with `perform` simulating the backend's storage (as
+   duplicate, update it), and with `merchant_history` also `history_contract` (a booking's
+   merchant listed, its booking found by merchant and by whole key), with `perform` simulating the backend's storage (as
    `test_support::MemoryFiles` does for files); `test_support::run_scripted` runs a flow
    against a fixed list of results, to test the operations it asks for and its error paths.

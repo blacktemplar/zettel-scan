@@ -5,9 +5,9 @@
 //! "schema_version": 1, "id": .., "patch": ReceiptPatch}`); readers apply the patches in order
 //! ([`bookings`]). A booking's id is its receipt's id
 //! ([`ReceiptSource::receipt_id`](super::ReceiptSource::receipt_id)); its photo is written to
-//! `<photo_dir>/<id>.jpg`.
+//! `<photo_dir>/<id>.jpg`. A merchant's id is its name.
 
-use std::collections::BTreeSet;
+use std::{cmp::Reverse, collections::BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,7 @@ use super::{
 use crate::{
     config::AccountRef,
     flow::{BlobRef, Flow, FlowError, append_file, read_file, write_blob},
+    ledger::{LedgerMerchant, MerchantKey, MerchantRef, PastBooking},
 };
 
 /// The version of the lines written.
@@ -61,7 +62,7 @@ enum Line {
     Booking {
         schema_version: u32,
         id: BookingId,
-        receipt: BookedReceipt,
+        receipt: Box<BookedReceipt>,
         photo: Option<String>,
     },
     Patch {
@@ -114,7 +115,11 @@ pub fn bookings(contents: &[u8]) -> Result<Vec<Booking>, FlowError> {
         match line {
             Line::Booking {
                 id, receipt, photo, ..
-            } => bookings.push(Booking { id, receipt, photo }),
+            } => bookings.push(Booking {
+                id,
+                receipt: *receipt,
+                photo,
+            }),
             Line::Patch { id, patch, .. } => {
                 let booking = bookings
                     .iter_mut()
@@ -125,6 +130,20 @@ pub fn bookings(contents: &[u8]) -> Result<Vec<Booking>, FlowError> {
         }
     }
     Ok(bookings)
+}
+
+impl Booking {
+    /// What a merchant's history needs of it.
+    fn past(&self) -> PastBooking {
+        let name = self.receipt.merchant.name().to_owned();
+        PastBooking {
+            merchant: MerchantRef {
+                id: name.clone(),
+                name,
+            },
+            category: self.receipt.category.clone(),
+        }
+    }
 }
 
 /// `id` as part of a file name: characters other than ASCII letters, digits, `-` and `_` replaced
@@ -154,6 +173,7 @@ impl LedgerBackend for JsonLinesBackend {
             duplicate_search: true,
             update: true,
             tags: true,
+            merchant_history: true,
         }
     }
 
@@ -196,7 +216,7 @@ impl LedgerBackend for JsonLinesBackend {
         let line = Line::Booking {
             schema_version: SCHEMA_VERSION,
             id: id.clone(),
-            receipt: receipt.clone(),
+            receipt: Box::new(receipt.clone()),
             photo: photo.as_ref().map(|(path, _)| path.clone()),
         };
         let bytes = match line.to_bytes() {
@@ -227,6 +247,51 @@ impl LedgerBackend for JsonLinesBackend {
             }
         })
         .and_then(|bytes| append_file(path, bytes))
+    }
+
+    fn list_merchants(&self) -> Flow<Vec<LedgerMerchant>> {
+        self.read(|bookings| {
+            let names: BTreeSet<String> = bookings
+                .iter()
+                .map(|booking| booking.receipt.merchant.name().to_owned())
+                .collect();
+            Ok(names
+                .into_iter()
+                .map(|name| LedgerMerchant {
+                    merchant: MerchantRef {
+                        id: name.clone(),
+                        name,
+                    },
+                    keys: Vec::new(),
+                })
+                .collect())
+        })
+    }
+
+    fn bookings_of(&self, merchant: &MerchantRef, limit: u32) -> Flow<Vec<PastBooking>> {
+        let name = merchant.id.clone();
+        self.read(move |mut bookings| {
+            bookings.retain(|booking| booking.receipt.merchant.name() == name);
+            // stable: of a day, the last booked first
+            bookings.reverse();
+            bookings.sort_by_key(|booking| Reverse(booking.receipt.date));
+            Ok(bookings
+                .iter()
+                .take(usize::try_from(limit).unwrap_or(usize::MAX))
+                .map(Booking::past)
+                .collect())
+        })
+    }
+
+    fn bookings_with_key(&self, key: &MerchantKey) -> Flow<Vec<PastBooking>> {
+        let key = key.clone();
+        self.read(move |bookings| {
+            Ok(bookings
+                .iter()
+                .filter(|booking| booking.receipt.merchant_keys.contains(&key))
+                .map(Booking::past)
+                .collect())
+        })
     }
 }
 

@@ -130,5 +130,44 @@ impl TryFrom<String> for MerchantKey {
     }
 }
 
+/// A merchant of the ledger: its id there, defined by the backend, and its name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct MerchantRef {
+    pub id: String,
+    pub name: String,
+}
+
+/// A merchant of the ledger with the keys the user gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerMerchant {
+    pub merchant: MerchantRef,
+    pub keys: Vec<MerchantKey>,
+}
+
+/// The merchant a receipt is booked to: one of the ledger's, or a new one by its name. In JSON
+/// a new one is its name alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Merchant {
+    Existing(MerchantRef),
+    New(String),
+}
+
+impl Merchant {
+    pub fn name(&self) -> &str {
+        match self {
+            Merchant::Existing(merchant) => &merchant.name,
+            Merchant::New(name) => name,
+        }
+    }
+}
+
+/// A booking of the ledger, as far as a merchant's history needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastBooking {
+    pub merchant: MerchantRef,
+    pub category: Option<String>,
+}
+
 #[cfg(test)]
 mod tests;

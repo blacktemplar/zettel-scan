@@ -48,6 +48,7 @@ impl ParsedBuilder {
         };
         ParsedBuilder(ParsedReceipt {
             merchant: field(Some("SHOP".to_owned())),
+            merchant_keys: Vec::new(),
             date: field(Some(date(2026, 2, 25).at(9, 40, 0, 0))),
             total: field(Some(amount("9.00"))),
             currency: "EUR".to_owned(),

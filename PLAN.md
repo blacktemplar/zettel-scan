@@ -297,7 +297,7 @@ pub enum OutputMode {
 
 ## 5. Phases
 
-Phases 0–6 are done. Phases 2 and 4 (locale packs, rule-based extraction) and `zettel-scan-ocrs`
+Phases 0–9 are done. Phases 2 and 4 (locale packs, rule-based extraction) and `zettel-scan-ocrs`
 were replaced by the LLM in Phase 6; their text stays below as the record of what was built.
 
 ### Phase 0 — Workspace skeleton
@@ -644,6 +644,8 @@ no second request. `eval` scores merchant and category on the private photos wit
 ledger.
 
 ### Phase 9 — Server (`zettel-scan-server`)
+**(Done:** `docs/decisions.md`, 2026-12-13; the API in `docs/server.md`.**)**
+
 - **Upload:** `POST` a photo (authenticated by a token); answers at once with a receipt id.
 - **Job queue** (persistent, survives restarts): QR decoding, OCR, LLM, checks, rules, duplicate
   check; then, if `auto_book` and no blocking review reason, booking with the photo attached;

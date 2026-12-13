@@ -316,10 +316,10 @@ fn attempt(
     photo: Option<Vec<u8>>,
 ) -> anyhow::Result<Outcome> {
     let backend = backend(config)?;
-    let mut io = Io::new()?;
     let has_photo = photo.is_some();
+    let mut io = Io::new()?;
     if let Some(photo) = photo {
-        io.set_blob(BlobRef(PHOTO.to_owned()), photo);
+        io = io.with_blob(BlobRef(PHOTO.to_owned()), photo);
     }
     let dry_run = review.dry_run;
     let mut edits = review.edits();

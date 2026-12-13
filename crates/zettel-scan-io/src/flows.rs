@@ -19,7 +19,8 @@ use crate::{Error, http};
 /// How long a backend's server may take to answer.
 pub const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Performs the flows' operations.
+/// Performs the flows' operations. Clones share their HTTP connections.
+#[derive(Clone)]
 pub struct Io {
     blobs: HashMap<BlobRef, Vec<u8>>,
     client: Client,
@@ -44,9 +45,11 @@ impl Io {
         })
     }
 
-    /// Makes `bytes` the blob `blob`, replacing what it was.
-    pub fn set_blob(&mut self, blob: BlobRef, bytes: Vec<u8>) {
+    /// This with `bytes` as the blob `blob`, replacing what it was.
+    #[must_use]
+    pub fn with_blob(mut self, blob: BlobRef, bytes: Vec<u8>) -> Self {
         self.blobs.insert(blob, bytes);
+        self
     }
 
     /// Runs `flow` to its end.
@@ -143,8 +146,9 @@ mod tests {
     fn writes_a_blob_into_a_new_directory() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("photos/1.jpg");
-        let mut io = Io::new().unwrap();
-        io.set_blob(BlobRef("photo".to_owned()), b"jpeg".to_vec());
+        let io = Io::new()
+            .unwrap()
+            .with_blob(BlobRef("photo".to_owned()), b"jpeg".to_vec());
 
         io.run(flow::write_blob(
             path.to_string_lossy().into_owned(),

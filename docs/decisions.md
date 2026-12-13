@@ -861,3 +861,38 @@ runs.
   categories, shops missing); the dummy Firefly tests the Firefly backend. The risk, names that
   flatter the matching, is met by naming merchants as a user or bank would, and by the user's
   manual tests on their own ledger.
+
+## 2026-12-13: `eval` on a fake ledger; choosing the candidates (Phase 8)
+
+- **`eval` settles with a fake ledger:** next to a `ledger.jsonl` (`fixtures/private/`: 138
+  bookings, 15 merchants named as users and bank imports name them, Spar as three merchants;
+  Gasthof Traube, HiperDino and Intersport left out), each parse is settled as `scan --book`
+  does. The second request's answers are recorded per answer set and mode in `llm-choice/`, with
+  the question, and asked again with `--llm-model` when the question changes. New columns:
+  the ledger's merchant and the category; the summary counts the second requests and how often
+  an uncertain merchant had the right one among its candidates.
+- **Choosing the candidates, ideation:** measured in a prototype on the 30 names the recorded
+  answers read (with no keys: the path without a QR code or VAT id), against the fake ledger and
+  against it with 80 generic merchants added. The baseline (shared words or trigram Dice, at
+  least 0.25, at most 10) missed two: `OBB` (OCR without the umlaut's dots, ledger `ÖBB-..`) and
+  `GUTMANN GMBH` (Eni's franchisee: the known gap, only keys cover it). **Accents are now dropped
+  in the normalized name** (a table of our own; `unicode-normalization`/`deunicode` would add a
+  crate for the same); `OBB Personenverkehr AG` is then found by its name. Folding umlauts to
+  `ae`/`oe`/`ue` did not help (OCR drops the dots). Jaro-Winkler per word missed 5. With 95
+  merchants the baseline brought 5.4 candidates on average, 4.4 at a threshold of 0.35 with
+  nothing missed; 0.25 stays, since recall matters more than prompt tokens. So no crate.
+- **The second request now says how many purchases the shares are of** (`33 purchases:
+  Groceries 90%, ..`), and the prompt prefers the merchant bought from more often among equally
+  fitting ones: of 40 questions about Spar receipts (4 answer sets, 5 receipts, 2 modes) the
+  model picked `SPAR Gourmet` (2 bookings, Groceries 100%) over `Spar` (33) in 14 before, 6
+  after (2 none). Single samples at the model's default temperature: the same question got
+  different answers in the two modes.
+- **Result** (qwen3.5:9b, its first request offered the ledger's categories; 17 receipts, with
+  and without QR codes): the ledger's merchant right in 33 of 34 parses, the category in 34 of
+  34; the right merchant was among the candidates whenever the merchant was uncertain (10 of
+  10 per mode, 2.0 candidates); the second request ran for 11 of 17 receipts and changed the
+  category once. Nothing wrong would have been booked: every miss went to review. The price is
+  review: a merchant picked among candidates is always reviewed (10 of 13 otherwise right
+  receipts went to review), once per name, since the name read is then a key.
+- **An expected value corrected:** the dm receipt (food pouches, chocolate) is Groceries, as the
+  model said, not dm's usual Drugstore: what was bought decides.

@@ -264,6 +264,7 @@ pub struct LlmConfig {
     pub timeout_secs: u32,            // for the reply to start, then for each streamed piece
     pub prompt: Option<String>,       // overrides the built-in instruction (per model tuning)
     pub hosted: bool,                 // the user confirmed that receipt text (and photo) leaves the server
+    pub hosted_photo: bool,           // .. and that the photo does too
 }
 pub enum OutputMode {
     JsonSchema, // `response_format: {type: "json_schema", json_schema: ..}` (llama.cpp, vLLM, Ollama, OpenAI)
@@ -288,7 +289,8 @@ pub enum OutputMode {
   `.local`, a Tailscale/WireGuard range) needs `hosted: true`, set by the user after a warning
   that receipt text (shops, purchases, card digits) is sent to that provider. Without it, the
   server refuses to call the endpoint. A hosted endpoint gets no photo unless the user turns it
-  on separately (a photo can show more than the receipt: hands, the table, other papers).
+  on separately (`hosted_photo`; a photo can show more than the receipt: hands, the table, other
+  papers). Done (`docs/llm.md`): names are resolved where their text does not tell.
 - **API key** (`Authorization: Bearer ..`) optional, in the server's secret storage.
 - **Other APIs** (not OpenAI-compatible) would be a second request builder beside this one; the
   checks after it do not change. Not planned for v1: every common local server speaks this API.

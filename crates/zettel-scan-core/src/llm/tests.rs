@@ -13,6 +13,8 @@ fn config() -> LlmConfig {
         prompt: None,
         items: false,
         image_megapixels: DEFAULT_IMAGE_MEGAPIXELS,
+        hosted: false,
+        hosted_photo: false,
     }
 }
 
@@ -537,4 +539,67 @@ fn reads_the_choice_from_the_reply() {
         }
     );
     assert!(choice_answer("no").is_err());
+}
+
+#[test]
+fn takes_addresses_of_private_networks_as_private() {
+    for host in [
+        "127.0.0.1",
+        "10.1.2.3",
+        "172.16.0.1",
+        "192.168.1.20",
+        "169.254.1.1",
+        "100.101.102.103",
+        "::1",
+        "fd7a:115c:a1e0::1",
+        "fe80::1",
+        "::ffff:192.168.1.20",
+    ] {
+        assert!(is_private_host(host), "{host}");
+    }
+}
+
+#[test]
+fn takes_public_addresses_as_not_private() {
+    for host in [
+        "8.8.8.8",
+        "100.128.0.1",
+        "172.32.0.1",
+        "2001:db8::1",
+        "::ffff:8.8.8.8",
+    ] {
+        assert!(!is_private_host(host), "{host}");
+    }
+}
+
+#[test]
+fn takes_names_of_private_networks_as_private() {
+    for host in [
+        "localhost",
+        "ollama",
+        "server.local",
+        "host.docker.internal",
+        "nas.lan",
+        "box.home.arpa",
+        "box.tail1234.ts.net",
+        "Server.Local.",
+    ] {
+        assert!(is_private_host(host), "{host}");
+    }
+}
+
+#[test]
+fn takes_other_names_as_not_private() {
+    for host in ["api.openai.com", "llm.example.org", "local.example.com", ""] {
+        assert!(!is_private_host(host), "{host}");
+    }
+}
+
+#[test]
+fn reads_a_config_without_hosted_as_not_hosted() {
+    let config: LlmConfig =
+        serde_json::from_value(json!({ "base_url": "http://llm:8080/v1", "model": "m" })).unwrap();
+
+    assert!(!config.hosted);
+    assert!(!config.hosted_photo);
 }

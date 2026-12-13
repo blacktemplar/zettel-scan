@@ -935,8 +935,7 @@ runs.
   a header needs RFC 2047 encoding where a client sends no UTF-8. Tested against a fake
   listener only, not a real ntfy.
   Only receipts the worker read are notified, not the user's own actions.
-- **Not yet:** the refusal of a hosted LLM endpoint without `hosted: true` (§4.5): the server
-  asks whatever `[llm]` names. An LLM answer that does not parse fails the receipt (retry asks
+- **Not yet:** an LLM answer that does not parse fails the receipt (retry asks
   again) instead of `LlmAnswerInvalid`. The ledger's merchants, categories and accounts for the
   review screen come with Phase 10.
 - **End to end** (qwen3.5:9b on the host's CPU, minutes per receipt under load; photos posted
@@ -947,3 +946,20 @@ runs.
   the dummy Firefly: two receipts booked by themselves with their photos attached, a booked
   one's category edited (Firefly changed), a Hofer receipt over a year old to review and booked
   once confirmed. Each receipt read was notified.
+
+## 2026-12-13: Hosted LLM endpoints refused unless accepted (§4.5)
+
+- `LlmConfig` gains `hosted` (the user accepts that receipt text goes to an endpoint not on a
+  private network) and `hosted_photo` (the photo too). Without `hosted` such an endpoint is
+  refused when the LLM is set up, so by the CLI and the server alike (`zettel-scan-io`); a
+  hosted endpoint without `hosted_photo` gets the text only.
+- **Private** by the host's text (core, pure): loopback, RFC 1918, link-local, IPv6 unique
+  local, Tailscale's 100.64.0.0/10, IPv4-mapped IPv6 by its IPv4; `localhost`, names without a
+  dot (a container's, the LAN's search domain), and `.local`, `.localhost`, `.internal`,
+  `.lan`, `.home.arpa`, `.ts.net` (Tailscale's MagicDNS). Any other name is resolved, private
+  if all its addresses are, so that a user's own domain on the LAN needs no `hosted`. A name
+  that does not resolve is refused, since it cannot be told, unless `hosted`. A guard against
+  sending receipts somewhere by mistake, not against an attacker's DNS.
+- WireGuard has no range of its own; its usual addresses are RFC 1918 ones.
+- The warning before setting `hosted` belongs to the settings screen (Phase 10); until then
+  the error says what is sent and how to accept it.

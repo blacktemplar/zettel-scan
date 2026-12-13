@@ -39,6 +39,15 @@ pub enum Error {
         #[source]
         source: AnswerError,
     },
+    #[error("the LLM's base URL {url:?} is no URL with a host: {reason}")]
+    LlmUrl { url: String, reason: String },
+    /// The LLM endpoint is not on a private network, and the user did not accept that.
+    #[error(
+        "the LLM endpoint {host} is not on a private network: receipt text (shops, purchases, \
+         card digits) would be sent there. If you accept that, set `hosted = true` in [llm] (and \
+         `hosted_photo = true` to send the photo too)"
+    )]
+    Hosted { host: String },
     #[error("no blob {0:?}")]
     NoBlob(String),
     /// A secret the configuration needs is not set.

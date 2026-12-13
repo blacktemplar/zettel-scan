@@ -67,7 +67,7 @@ impl Pipeline {
             captured_at: None,
         };
         let categories = io.run(ledger.list_categories())?;
-        let megapixels = self.llm.config.image_megapixels;
+        let megapixels = self.llm.image_megapixels();
         let image_url = (megapixels > 0.0)
             .then(|| photo::data_url(&receipt, megapixels))
             .transpose()?;

@@ -42,6 +42,13 @@ pub(crate) struct LlmArgs {
     /// The model must read images.
     #[arg(long = "llm-image", value_name = "MEGAPIXELS")]
     pub(crate) image_megapixels: Option<f32>,
+    /// You accept that receipt text (shops, purchases, card digits) is sent to an endpoint not
+    /// on a private network: `hosted` of the configuration.
+    #[arg(long = "llm-hosted")]
+    hosted: bool,
+    /// You accept that the photo is sent to such an endpoint too: `hosted_photo`.
+    #[arg(long = "llm-hosted-photo")]
+    hosted_photo: bool,
     /// How long to wait for the answer to start, and then for each piece of it, in seconds.
     #[arg(long = "llm-timeout", default_value_t = 600)]
     timeout: u64,
@@ -83,6 +90,8 @@ impl LlmArgs {
                 prompt: None,
                 items: false,
                 image_megapixels: llm::DEFAULT_IMAGE_MEGAPIXELS,
+                hosted: false,
+                hosted_photo: false,
             },
             (None, None) => return Ok(None),
         };
@@ -103,6 +112,12 @@ impl LlmArgs {
         }
         if self.items {
             config.items = true;
+        }
+        if self.hosted {
+            config.hosted = true;
+        }
+        if self.hosted_photo {
+            config.hosted_photo = true;
         }
         if let Some(temperature) = self.temperature {
             config.temperature = Some(temperature);

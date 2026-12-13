@@ -270,7 +270,7 @@ fn main() -> anyhow::Result<()> {
                 qr_payloads: zettel_scan_qr::decode_image(&image),
                 captured_at: None,
             };
-            let megapixels = llm.config.image_megapixels;
+            let megapixels = llm.image_megapixels();
             let image_url = (megapixels > 0.0)
                 .then(|| photo::data_url(&receipt, megapixels))
                 .transpose()?;

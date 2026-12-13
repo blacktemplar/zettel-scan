@@ -1,7 +1,7 @@
 //! Extraction by an LLM: the chat request for a receipt's OCR text, and the answer read from the
 //! response. Any server speaking the OpenAI chat completions API works (PLAN.md §4.5).
 
-use std::fmt;
+use std::{fmt, net::IpAddr};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -69,6 +69,14 @@ pub struct LlmConfig {
     /// must read images.
     #[serde(default = "default_image_megapixels")]
     pub image_megapixels: f32,
+    /// The user accepts that receipt text (shops, purchases, card digits) is sent to an endpoint
+    /// not on a private network ([`is_private_host`]); without it, such an endpoint is refused.
+    #[serde(default)]
+    pub hosted: bool,
+    /// The user accepts that the photo is sent to such an endpoint too (a photo can show more
+    /// than the receipt); without it, a hosted endpoint gets the text only.
+    #[serde(default)]
+    pub hosted_photo: bool,
 }
 
 /// The default of [`LlmConfig::reasoning_effort`]: a thinking model's thinking off, as it takes
@@ -84,6 +92,46 @@ pub const DEFAULT_IMAGE_MEGAPIXELS: f32 = 1.0;
 
 fn default_image_megapixels() -> f32 {
     DEFAULT_IMAGE_MEGAPIXELS
+}
+
+/// Whether `host` (a URL's host: a name, an IPv4 address or an IPv6 address without its
+/// brackets) is on a private network by its text alone: a loopback, private (RFC 1918, IPv6
+/// unique local), link-local or Tailscale (100.64.0.0/10) address; `localhost`, a name without
+/// a dot, or a name under `.local`, `.localhost`, `.internal`, `.lan`, `.home.arpa` or `.ts.net`.
+/// A name it does not know may still resolve to a private address.
+pub fn is_private_host(host: &str) -> bool {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return is_private_ip(ip);
+    }
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    !name.is_empty()
+        && (!name.contains('.') || PRIVATE_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)))
+}
+
+/// The suffixes of names on private networks.
+const PRIVATE_SUFFIXES: [&str; 6] = [
+    ".local",
+    ".localhost",
+    ".internal",
+    ".lan",
+    ".home.arpa",
+    ".ts.net",
+];
+
+/// Whether `ip` is a loopback, private, link-local or Tailscale address.
+pub fn is_private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            // Tailscale's addresses: the shared address space (RFC 6598)
+            let tailscale = a == 100 && (64..128).contains(&b);
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || tailscale
+        }
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(ip) => is_private_ip(IpAddr::V4(ip)),
+            None => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+        },
+    }
 }
 
 /// How the shape of the answer is enforced. The answer's schema is in the prompt in every mode.

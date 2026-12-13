@@ -16,7 +16,10 @@ use image::{
 };
 use zettel_scan_core::{
     http::HttpRequest,
-    llm::{self, AnswerError, LlmAnswer, LlmConfig, OutputMode, Reply, ReplyStream, Usage},
+    llm::{
+        self, AnswerError, ChoiceAnswer, ChoiceInput, LlmAnswer, LlmConfig, OutputMode, Reply,
+        ReplyStream, Usage,
+    },
 };
 
 /// The environment variable holding the LLM API's key, if it needs one.
@@ -182,6 +185,12 @@ impl Llm {
             image_url,
             categories,
         ))
+    }
+
+    /// The model's choice of merchant and category (the second request, PLAN.md Phase 8).
+    pub(crate) fn choose(&self, input: &ChoiceInput) -> anyhow::Result<Asked<ChoiceAnswer>> {
+        let request = llm::choice_request(&self.config, self.api_key.as_deref(), input);
+        self.call(&request, |reply| llm::choice_answer(&reply.content))
     }
 
     /// The model's answer to `request`.

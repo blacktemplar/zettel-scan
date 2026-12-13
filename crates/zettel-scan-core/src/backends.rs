@@ -192,8 +192,9 @@ impl BookedReceipt {
     /// The booking of `parsed` with `edits` over it. The account is the edited one, else the
     /// card's (if paid by card and the card is in [`Config::card_last4_map`]), else the payment
     /// method's ([`Config::accounts`]). An edited merchant replaces the one read at the start of
-    /// the description. The merchant is the edited one, else a new one named as read. Tagged
-    /// with [`Config::tag`] unless it is empty.
+    /// the description. The merchant is the edited one, else the one found in the ledger
+    /// ([`ParsedReceipt::ledger`]), else a new one named as read. Tagged with [`Config::tag`]
+    /// unless it is empty.
     ///
     /// Review reasons are not checked: whether a receipt may be booked is the caller's decision.
     ///
@@ -209,6 +210,7 @@ impl BookedReceipt {
         let merchant = edits
             .merchant
             .clone()
+            .or_else(|| parsed.ledger.as_ref().map(|ledger| ledger.merchant.clone()))
             .or_else(|| parsed.merchant.value.clone().map(Merchant::New))
             .ok_or(NotBookable::NoMerchant)?;
         let date = edits

@@ -13,7 +13,8 @@ use crate::{
     ocr::{BBox, OcrFragment, OcrResult, SchemaVersion},
     qr::{QrPayment, QrPaymentMethod, QrReceiptData, QrReceiptKind, ReceiptQrParser},
     receipt::{
-        CardLast4, Field, FieldSource, ParsedReceipt, PaymentMethod, ReceiptInput, VatAmount,
+        CardLast4, Field, FieldSource, ParsedReceipt, PaymentMethod, ReceiptInput, ReviewReason,
+        VatAmount,
     },
 };
 
@@ -310,6 +311,7 @@ impl ParsedBuilder {
             vat_breakdown: Vec::new(),
             category: Field::none(FieldSource::Llm),
             description: String::new(),
+            ledger: None,
             review_reasons: Vec::new(),
         })
     }
@@ -354,6 +356,11 @@ impl ParsedBuilder {
 
     pub(crate) fn description(mut self, description: &str) -> Self {
         self.0.description = description.to_owned();
+        self
+    }
+
+    pub(crate) fn reason(mut self, reason: ReviewReason) -> Self {
+        self.0.review_reasons.push(reason);
         self
     }
 

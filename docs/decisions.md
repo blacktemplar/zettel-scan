@@ -821,3 +821,36 @@ runs.
 - **Open:** how the user's Firefly names its expense accounts (one per merchant, or one per
   bank-import string and store), which decides how hard resolution step 3 has to work; the
   Firefly endpoints and the notes search (**VERIFY**).
+
+## 2026-12-13: Merchants and categories from the ledger, built (Phase 8; VERIFY results)
+
+- **Firefly, checked on the dev container's dummy 6.7.17:** `GET /accounts?type=expense` gives the
+  expense accounts with their `notes`; `GET /accounts/{id}/transactions?type=withdrawal&limit=N`
+  gives the newest first, each split with `destination_id`, `destination_name`, `category_name`
+  and `notes`; `notes_contains:"..."` in the search finds a phrase anywhere in the notes (so
+  `name: spar` also finds `name: spar supermarkt`, and only bookings with the whole line count).
+  The account search does not look into notes, which nothing needs.
+- **Keys in the notes** as lines `zettel-scan <key>`: a key's text form (`register: ..`,
+  `name: ..`, `vat: ..`) is also its JSON, so JSON Lines stores the same. A key that cannot be
+  searched as a phrase (with `"`) finds nothing.
+- **A booking goes to an existing merchant by id** (Firefly: `destination_id`), so that a rename
+  of the name read cannot create a second expense account; a new one by name. `--merchant NAME`
+  takes the ledger's merchant of that name, ignoring case.
+- **VAT ids:** Austria and Germany checked (algorithms checked against python-stdnum's examples
+  and the 9 Austrian ids of the private receipts); other countries by shape only, from the LLM,
+  if their number is printed: receipts print the national number without the country prefix
+  (Spain: `CIF B12345678` for `ESB12345678`).
+- **`merchant_map` is gone**; a configuration with it is refused (not ignored), so that a user
+  notices. `FieldSource::MerchantMap` became `Ledger`; new blocking reasons `MerchantSuggested`,
+  `NewMerchant`; `MerchantGuess` (informational) now means the ledger was not asked.
+- **Candidates by a baseline measure:** the higher of shared words (also inside longer ones, from
+  4 characters) and trigram Dice, at least 0.25, at most 10. The ideation the plan asks for
+  compares others with `eval` once it has the ledger snapshot.
+- **If the second request fails** the receipt is settled without it: an uncertain merchant is
+  then new, to review; a certain one keeps the first request's category, checked as usual.
+- **End to end** (the Spar receipt, qwen3.5:9b with the photo, the dummy ledger): the LLM read
+  the franchisee's name (`SPAR-Supermarkt Sabrina Meusburger`) and again no VAT id, which the
+  OCR text gave (`ATU75023957`). Candidates Interspar, Spar, dm (`markt` in `supermarkt`); the
+  second request (17 s, 372 + 20 tokens) chose Spar and Groceries, to review once. Booked, its
+  keys in the notes; the same photo again found Spar by the name read, sent no second request
+  and needed no review but for the duplicate it was.

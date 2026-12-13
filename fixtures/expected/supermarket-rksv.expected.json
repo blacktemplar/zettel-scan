@@ -9,14 +9,7 @@
             "name": "Girokonto"
           }
         }
-      },
-      "merchant_map": [
-        {
-          "register_id": "SUPER-0815",
-          "merchant": "Supermarkt Beispiel",
-          "category": "Groceries"
-        }
-      ]
+      }
     },
     "today": "2026-12-10",
     "qr_payloads": [

@@ -1,9 +1,8 @@
 //! The user's configuration, serializable so that platforms can store it.
 
-use std::{collections::BTreeMap, fmt};
+use std::collections::BTreeMap;
 
-use regex::{Regex, RegexBuilder};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     llm::LlmConfig,
@@ -24,9 +23,6 @@ pub struct Config {
     /// `card_last4_map`.
     #[serde(default)]
     pub accounts: BTreeMap<PaymentMethod, AccountRef>,
-    /// Rules naming the merchant (and its category) of a receipt; the first that applies wins.
-    #[serde(default)]
-    pub merchant_map: Vec<MerchantRule>,
     /// The LLM reading receipts; `None`: none is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub llm: Option<LlmConfig>,
@@ -44,7 +40,6 @@ impl Default for Config {
             currency: Currency::default(),
             card_last4_map: BTreeMap::new(),
             accounts: BTreeMap::new(),
-            merchant_map: Vec::new(),
             llm: None,
             backend: None,
             tag: default_tag(),
@@ -145,72 +140,6 @@ pub struct AccountRef {
     pub name: String,
 }
 
-/// Names the merchant of the receipts it matches, optionally with their category.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MerchantRule {
-    /// Which receipts the rule applies to.
-    #[serde(flatten)]
-    pub key: MerchantKey,
-    pub merchant: String,
-    pub category: Option<String>,
-}
-
-/// What a [`MerchantRule`] recognizes a merchant's receipts by.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MerchantKey {
-    /// The cash register id of the receipt's QR code (e.g. the RKSV Kassen-ID).
-    RegisterId(String),
-    /// A pattern matching one of the receipt's top rows.
-    Pattern(MerchantPattern),
-}
-
-/// A regex matched against receipt rows as recognized, ignoring case.
-#[derive(Debug, Clone)]
-pub struct MerchantPattern(Regex);
-
-impl MerchantPattern {
-    /// Compiles `pattern`.
-    ///
-    /// # Errors
-    ///
-    /// If `pattern` is no valid regex.
-    pub fn new(pattern: &str) -> Result<Self, regex::Error> {
-        RegexBuilder::new(pattern)
-            .case_insensitive(true)
-            .build()
-            .map(MerchantPattern)
-    }
-
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
-    }
-
-    /// Whether the pattern matches somewhere in `text`.
-    pub fn is_match(&self, text: &str) -> bool {
-        self.0.is_match(text)
-    }
-}
-
-impl fmt::Display for MerchantPattern {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl Serialize for MerchantPattern {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for MerchantPattern {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let pattern = String::deserialize(deserializer)?;
-        MerchantPattern::new(&pattern).map_err(serde::de::Error::custom)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -224,10 +153,6 @@ mod tests {
             "card_last4_map": {
                 "1234": { "kind": "debit", "account": { "id": "7", "name": "Giro" } },
             },
-            "merchant_map": [
-                { "register_id": "KASSE-1", "merchant": "Bäckerei", "category": "Food" },
-                { "pattern": "^billa", "merchant": "BILLA", "category": null },
-            ],
         }))
         .unwrap();
 
@@ -235,23 +160,14 @@ mod tests {
         let card = &config.card_last4_map[&CardLast4::new("1234").unwrap()];
         assert_eq!(card.kind, CardKind::Debit);
         assert_eq!(card.account.name, "Giro");
-        assert!(matches!(
-            &config.merchant_map[0].key,
-            MerchantKey::RegisterId(id) if id == "KASSE-1"
-        ));
-        assert!(matches!(
-            &config.merchant_map[1].key,
-            MerchantKey::Pattern(pattern) if pattern.is_match("Billa AG")
-        ));
     }
 
     #[test]
-    fn defaults_to_euro_and_no_maps_and_rules() {
+    fn defaults_to_euro_and_no_maps() {
         let config: Config = serde_json::from_value(json!({})).unwrap();
 
         assert_eq!(config.currency.as_str(), "EUR");
         assert!(config.card_last4_map.is_empty());
-        assert!(config.merchant_map.is_empty());
         assert!(config.accounts.is_empty());
         assert_eq!(config.backend, None);
         assert_eq!(config.tag, "receipt-auto");
@@ -268,9 +184,9 @@ mod tests {
     }
 
     #[test]
-    fn rejects_an_invalid_merchant_pattern() {
+    fn rejects_the_merchant_map_of_earlier_versions() {
         let config = json!({
-            "merchant_map": [{ "pattern": "(billa", "merchant": "BILLA", "category": null }],
+            "merchant_map": [{ "pattern": "billa", "merchant": "BILLA", "category": null }],
         });
 
         assert!(serde_json::from_value::<Config>(config).is_err());
@@ -296,7 +212,6 @@ mod tests {
                 "0042": { "kind": "credit", "account": { "id": "3", "name": "Visa" } },
             },
             "accounts": { "cash": { "id": "1", "name": "Wallet" } },
-            "merchant_map": [{ "pattern": "spar", "merchant": "SPAR", "category": "Food" }],
             "backend": { "kind": "json_lines", "path": "receipts.jsonl", "photo_dir": "photos" },
             "tag": "",
         });

@@ -1,5 +1,5 @@
-//! Extracts a receipt's fields from an LLM's answer, its QR codes and the user's rules, checking
-//! the answer against the receipt's text (PLAN.md Phase 6b).
+//! Extracts a receipt's fields from an LLM's answer and its QR codes, checking the answer against
+//! the receipt's text (PLAN.md Phase 6b). The ledger is asked later ([`crate::ledger`]).
 
 use std::sync::LazyLock;
 
@@ -11,7 +11,8 @@ use regex::Regex;
 use rust_decimal::Decimal;
 
 use crate::{
-    config::{Config, Currency, MerchantKey, MerchantRule},
+    config::{Config, Currency},
+    ledger::{MerchantKey, MerchantName, VatId, vat},
     llm::{LlmAnswer, PaymentAnswer},
     qr::{QrPaymentMethod, QrReceiptData, QrReceiptKind, ReceiptQrParser},
     receipt::{
@@ -33,11 +34,8 @@ const UNCHECKED_CONFIDENCE: f32 = 0.5;
 /// The confidence of a total derived from the amount handed over and the change.
 const DERIVED_CONFIDENCE: f32 = 0.5;
 
-/// Merchant patterns are tried on this many top rows.
-const MERCHANT_PATTERN_ROWS: usize = 5;
-
 /// Extracts the fields of the receipt in `input` from the LLM's `answer` and the QR codes any of
-/// `qr_parsers` reads (in production [`qr::PARSERS`](crate::qr::PARSERS)), with the user's rules
+/// `qr_parsers` reads (in production [`qr::PARSERS`](crate::qr::PARSERS)), with the user's cards
 /// and currency of `cfg`. `today` (receipt-local) tells implausible dates.
 pub fn extract(
     input: &ReceiptInput,
@@ -75,8 +73,9 @@ pub fn extract(
         .and_then(last4)
         .filter(|card| printed.text.contains(card.as_str()));
     let payment = payment(answer, card_last4.as_ref(), qr.as_ref(), cfg, &mut reviews);
-    let (merchant, rule) = merchant(answer, qr.as_ref(), &rows, cfg, &mut reviews);
-    let category = category(answer, rule, &mut reviews);
+    let merchant = merchant(answer, &mut reviews);
+    let merchant_keys = merchant_keys(answer, qr.as_ref(), &printed.text);
+    let category = category(answer, &mut reviews);
     let line_items: Vec<LineItem> = answer
         .items
         .iter()
@@ -94,7 +93,7 @@ pub fn extract(
         .into();
     ParsedReceipt {
         merchant,
-        merchant_keys: Vec::new(),
+        merchant_keys,
         date,
         total,
         currency,
@@ -104,6 +103,7 @@ pub fn extract(
         vat_breakdown: qr.as_ref().map(|qr| qr.vat.clone()).unwrap_or_default(),
         category,
         description,
+        ledger: None,
         review_reasons: reviews,
     }
 }
@@ -418,57 +418,55 @@ fn payment(
     }
 }
 
-/// The merchant and the merchant rule that named it: a rule by the QR code's register id, else
-/// a rule by pattern on the top rows, else the LLM's (a guess).
-fn merchant<'a>(
-    answer: &LlmAnswer,
-    qr: Option<&QrReceiptData>,
-    rows: &[Row],
-    cfg: &'a Config,
-    reviews: &mut Vec<ReviewReason>,
-) -> (Field<String>, Option<&'a MerchantRule>) {
-    let register_id = qr.and_then(|qr| qr.register_id.as_deref());
-    let top = &rows[..rows.len().min(MERCHANT_PATTERN_ROWS)];
-    let rule = cfg
-        .merchant_map
-        .iter()
-        .find(|rule| {
-            matches!(&rule.key, MerchantKey::RegisterId(id) if Some(id.as_str()) == register_id)
-        })
-        .or_else(|| {
-            cfg.merchant_map.iter().find(|rule| match &rule.key {
-                MerchantKey::Pattern(pattern) => top.iter().any(|row| pattern.is_match(row.text())),
-                MerchantKey::RegisterId(_) => false,
-            })
-        });
-    if let Some(rule) = rule {
-        return (
-            Field::new(rule.merchant.clone(), FieldSource::MerchantMap, 1.0),
-            Some(rule),
-        );
-    }
+/// The merchant: the LLM's, a guess until the ledger is asked.
+fn merchant(answer: &LlmAnswer, reviews: &mut Vec<ReviewReason>) -> Field<String> {
     reviews.push(ReviewReason::MerchantGuess);
     let merchant = answer
         .merchant
         .as_deref()
         .map(collapse_spaces)
         .filter(|name| !name.is_empty());
-    let field = match merchant {
+    match merchant {
         Some(name) => Field::new(name, FieldSource::Llm, UNCHECKED_CONFIDENCE),
         None => Field::none(FieldSource::Llm),
-    };
-    (field, None)
+    }
 }
 
-/// The category: the merchant rule's, else the LLM's suggestion (to review).
-fn category(
+/// What identifies the merchant besides its name, most specific first: the QR code's register
+/// id, the name read, and the VAT ids printed (of the countries whose check is implemented),
+/// else the LLM's if valid and its number (without the country prefix) is printed.
+fn merchant_keys(
     answer: &LlmAnswer,
-    rule: Option<&MerchantRule>,
-    reviews: &mut Vec<ReviewReason>,
-) -> Field<String> {
-    if let Some(category) = rule.and_then(|rule| rule.category.clone()) {
-        return Field::new(category, FieldSource::MerchantMap, 1.0);
+    qr: Option<&QrReceiptData>,
+    printed: &str,
+) -> Vec<MerchantKey> {
+    let mut keys: Vec<MerchantKey> = Vec::new();
+    let register = qr
+        .and_then(|qr| qr.register_id.as_deref())
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    keys.extend(register.map(|id| MerchantKey::RegisterId(id.to_owned())));
+    let name = answer.merchant.as_deref().and_then(MerchantName::new);
+    keys.extend(name.map(MerchantKey::Name));
+    let mut vat_ids = vat::find(printed);
+    if vat_ids.is_empty() {
+        let compact: String = printed
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_uppercase)
+            .collect();
+        let answered = answer.vat_id.as_deref().and_then(|id| VatId::new(id).ok());
+        // the number, since receipts often print it without the country prefix (`CIF B..`)
+        vat_ids.extend(answered.filter(|id| compact.contains(&id.as_str()[2..])));
     }
+    keys.extend(vat_ids.into_iter().map(MerchantKey::VatId));
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+/// The category: the LLM's suggestion, to review until the ledger is asked.
+fn category(answer: &LlmAnswer, reviews: &mut Vec<ReviewReason>) -> Field<String> {
     match answer.category.clone() {
         Some(category) => {
             reviews.push(ReviewReason::CategorySuggested);
@@ -476,7 +474,7 @@ fn category(
         }
         None => {
             reviews.push(ReviewReason::NoCategory);
-            Field::none(FieldSource::MerchantMap)
+            Field::none(FieldSource::Llm)
         }
     }
 }

@@ -471,3 +471,70 @@ fn reports_an_error_in_the_stream() {
         "{error:?}"
     );
 }
+
+fn choice_input() -> ChoiceInput {
+    ChoiceInput {
+        receipt: "merchant as read: SPAR-Supermarkt".to_owned(),
+        candidates: vec![
+            ("Spar".to_owned(), "Groceries 100%".to_owned()),
+            (
+                "Interspar".to_owned(),
+                "no bookings with a category".to_owned(),
+            ),
+        ],
+        categories: vec!["Groceries".to_owned(), "Household".to_owned()],
+    }
+}
+
+#[test]
+fn asks_to_choose_among_the_candidates_and_categories() {
+    let request = choice_request(&config(), None, &choice_input());
+
+    let format = &body(&request)["response_format"]["json_schema"];
+    assert_eq!(format["name"], "choice");
+    let properties = &format["schema"]["properties"];
+    assert_eq!(
+        properties["merchant"]["enum"],
+        json!(["Spar", "Interspar", null])
+    );
+    assert_eq!(
+        properties["category"]["enum"],
+        json!(["Groceries", "Household", null])
+    );
+    assert_eq!(
+        message(&request, 1),
+        "Receipt:\nmerchant as read: SPAR-Supermarkt\n\nCandidates:\n- Spar: Groceries 100%\n\
+         - Interspar: no bookings with a category\n\nCategories: Groceries, Household"
+    );
+    assert!(message(&request, 0).starts_with(CHOICE_PROMPT));
+}
+
+#[test]
+fn takes_any_category_if_the_user_has_none() {
+    let input = ChoiceInput {
+        categories: Vec::new(),
+        ..choice_input()
+    };
+
+    let request = choice_request(&config(), None, &input);
+
+    let schema = &body(&request)["response_format"]["json_schema"]["schema"];
+    assert_eq!(
+        schema["properties"]["category"],
+        json!({"type": ["string", "null"]})
+    );
+}
+
+#[test]
+fn reads_the_choice_from_the_reply() {
+    let reply = "<think>hm</think>```json\n{\"merchant\": \"Spar\", \"category\": null}\n```";
+
+    assert_eq!(
+        choice_answer(reply).unwrap(),
+        ChoiceAnswer {
+            merchant: Some("Spar".to_owned()),
+            category: None,
+        }
+    );
+    assert!(choice_answer("no").is_err());
+}

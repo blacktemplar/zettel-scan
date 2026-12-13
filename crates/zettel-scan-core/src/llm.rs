@@ -277,6 +277,105 @@ pub fn schema(categories: &[String], items: bool) -> Value {
     })
 }
 
+/// What the model is told in the second request, choosing the merchant among the ledger's and
+/// the category (PLAN.md Phase 8).
+pub const CHOICE_PROMPT: &str = "\
+You match a shopping receipt to the user's bookkeeping. Given are what the receipt shows, the \
+user's merchants it may be from (candidates; for each, how the user categorized earlier \
+purchases there) and the user's categories.
+- merchant: the candidate that is the receipt's shop; null if none is. The receipt may name \
+the shop differently from the user: by its company, a franchisee, a branch or with OCR errors.
+- category: of this purchase, one of the categories: usually the merchant's most common one, \
+unless what was bought clearly belongs to another.";
+
+/// The name of the second request's schema.
+const CHOICE_SCHEMA_NAME: &str = "choice";
+
+/// What the second request shows the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChoiceInput {
+    /// What the receipt shows: the merchant read, its top rows, what was bought, the total.
+    pub receipt: String,
+    /// Each candidate's name and how the user categorized its bookings (text).
+    pub candidates: Vec<(String, String)>,
+    pub categories: Vec<String>,
+}
+
+/// The second request: which of `input`'s candidates the receipt's merchant is, and the
+/// purchase's category. The answer's merchant is one of the candidates' names (or null), its
+/// category one of the categories (or null; any text if there are none).
+pub fn choice_request(
+    config: &LlmConfig,
+    api_key: Option<&str>,
+    input: &ChoiceInput,
+) -> HttpRequest {
+    let mut merchants: Vec<Value> = input
+        .candidates
+        .iter()
+        .map(|(name, _)| json!(name))
+        .collect();
+    merchants.push(Value::Null);
+    let category = if input.categories.is_empty() {
+        json!({"type": ["string", "null"]})
+    } else {
+        let mut categories: Vec<Value> = input.categories.iter().map(|name| json!(name)).collect();
+        categories.push(Value::Null);
+        json!({"enum": categories})
+    };
+    let schema = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["merchant", "category"],
+        "properties": {"merchant": {"enum": merchants}, "category": category},
+    });
+    let system = format!(
+        "{CHOICE_PROMPT}\nAnswer with one JSON object of this JSON schema, nothing else:\n{schema}"
+    );
+    let candidates: Vec<String> = input
+        .candidates
+        .iter()
+        .map(|(name, shares)| format!("- {name}: {shares}"))
+        .collect();
+    let user = format!(
+        "Receipt:\n{}\n\nCandidates:\n{}\n\nCategories: {}",
+        input.receipt,
+        candidates.join("\n"),
+        input.categories.join(", ")
+    );
+    let messages = json!([
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]);
+    let mut request = chat(config, api_key, messages, Some(schema));
+    if let (OutputMode::JsonSchema, Body::Json(body)) = (config.output, &mut request.body)
+        && let Some(format) = body.pointer_mut("/response_format/json_schema/name")
+    {
+        *format = json!(CHOICE_SCHEMA_NAME);
+    }
+    request
+}
+
+/// The answer to a [`choice_request`], as the model wrote it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChoiceAnswer {
+    #[serde(default)]
+    pub merchant: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+}
+
+/// The answer in the message `reply` to a [`choice_request`], read as [`answer`] reads one.
+///
+/// # Errors
+///
+/// [`AnswerError::Invalid`] if the reply holds no JSON object of the answer's shape.
+pub fn choice_answer(reply: &str) -> Result<ChoiceAnswer, AnswerError> {
+    serde_json::from_str(json_object(reply)).map_err(|error| AnswerError::Invalid {
+        reply: reply.to_owned(),
+        error,
+    })
+}
+
 /// What the model read on the receipt, as it wrote it: values are not checked.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LlmAnswer {

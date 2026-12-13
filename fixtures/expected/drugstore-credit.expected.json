@@ -9,14 +9,7 @@
             "name": "Kreditkarte"
           }
         }
-      },
-      "merchant_map": [
-        {
-          "pattern": "^drogerie muster",
-          "merchant": "Drogerie Muster",
-          "category": "Drugstore"
-        }
-      ]
+      }
     },
     "today": "2026-12-10",
     "qr_payloads": [],

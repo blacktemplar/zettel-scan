@@ -23,11 +23,11 @@ use zettel_scan_core::{
     config::{BackendConfig, Config},
     flow::{BlobRef, Flow, IoOp, IoResult},
     http::{Body, HttpRequest, HttpResponse, Method},
-    ledger::Merchant,
+    ledger::{self, History, MatchedBy, Merchant, MerchantName, Resolution},
     receipt::{ParsedReceipt, PaymentMethod, ReviewReason},
 };
 
-use crate::http;
+use crate::{http, llm::Llm};
 
 #[derive(Args)]
 pub(crate) struct ScanBooking {
@@ -369,6 +369,97 @@ fn attempt(
     Ok(Outcome::NotBooked)
 }
 
+/// Looks up `parsed`'s merchant and its history in the configured backend, if `args` book and
+/// it has [`merchant_history`](zettel_scan_core::backends::Capabilities::merchant_history), asks
+/// `llm` to choose merchant and category if that can change them, and settles them
+/// ([`ledger::settle`]). `rows` are the receipt's OCR rows, `categories` the backend's. If the
+/// LLM fails, the receipt is settled without its choice (and goes to review if that is
+/// uncertain).
+///
+/// # Errors
+///
+/// If no backend is configured or it fails.
+pub(crate) fn look_up(
+    args: &ScanBooking,
+    config: &Config,
+    parsed: &mut ParsedReceipt,
+    rows: &[&str],
+    llm: &Llm,
+    categories: &[String],
+) -> anyhow::Result<()> {
+    if !args.book {
+        return Ok(());
+    }
+    let backend = backend(config)?;
+    if !backend.capabilities().merchant_history {
+        return Ok(());
+    }
+    let mut io = Io::new(None, false)?;
+    let name = parsed.merchant.value.as_deref().and_then(MerchantName::new);
+    let resolution = run(
+        ledger::look_up(&*backend, parsed.merchant_keys.clone(), name),
+        &mut io,
+    )?
+    .context("looking up the merchant")?;
+    let histories = run(ledger::histories(&*backend, &resolution), &mut io)?
+        .context("reading the merchant's history")?;
+    print_ledger(&resolution, &histories);
+    let choice = match ledger::question(parsed, &resolution, &histories) {
+        Some(asked) => {
+            let input = ledger::choice_input(parsed, rows, asked, categories);
+            match llm.choose(&input) {
+                Ok(answer) => {
+                    println!("== LLM choice ({}, {})", llm.config.model, answer.cost());
+                    print!("{}", serde_json::to_string_pretty(&answer.answer)? + "\n");
+                    Some(ledger::choice(&answer.answer, asked))
+                }
+                Err(error) => {
+                    println!("== LLM choice failed, settled without it: {error:#}");
+                    None
+                }
+            }
+        }
+        None => {
+            println!("== LLM choice: not needed");
+            None
+        }
+    };
+    ledger::settle(parsed, resolution, histories, choice);
+    println!("== Settled");
+    print!(
+        "{}",
+        serde_json::to_string_pretty(&(&parsed.ledger, &parsed.category, &parsed.review_reasons))?
+            + "\n"
+    );
+    Ok(())
+}
+
+/// Prints how the merchant was resolved and the histories read.
+fn print_ledger(resolution: &Resolution, histories: &[History]) {
+    match resolution {
+        Resolution::Certain { merchant, by } => {
+            let by = match by {
+                MatchedBy::Key(key) => format!("by the key {key}"),
+                MatchedBy::Name => "by its name".to_owned(),
+                MatchedBy::Llm | MatchedBy::New => format!("{by:?}"),
+            };
+            println!("== Ledger: {} ({by})", merchant.name);
+        }
+        Resolution::Uncertain { candidates } if candidates.is_empty() => {
+            println!("== Ledger: no merchant like it");
+        }
+        Resolution::Uncertain { .. } => println!("== Ledger: candidates"),
+    }
+    for history in histories {
+        println!(
+            "{}  {}  {}",
+            history.merchant.id,
+            history.merchant.name,
+            history.shares.summary()
+        );
+    }
+}
+
 /// The categories of the configured backend for the LLM to choose from, if `args` book.
 ///
 /// # Errors
@@ -408,7 +499,9 @@ pub(crate) fn show(config: &Config) -> anyhow::Result<()> {
 fn resolved(reason: &ReviewReason, edits: &ReceiptEdits) -> bool {
     match reason {
         ReviewReason::NoCategory | ReviewReason::CategorySuggested => edits.category.is_some(),
-        ReviewReason::MerchantGuess => edits.merchant.is_some(),
+        ReviewReason::MerchantGuess
+        | ReviewReason::MerchantSuggested
+        | ReviewReason::NewMerchant => edits.merchant.is_some(),
         ReviewReason::UnknownPayment | ReviewReason::AmbiguousPayment => edits.payment.is_some(),
         ReviewReason::MissingTotal
         | ReviewReason::TotalNotPrinted

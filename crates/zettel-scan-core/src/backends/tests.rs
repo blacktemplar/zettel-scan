@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     config::{CardAccount, CardKind},
     flow::{IoOp, IoResult},
-    ledger::{MerchantRef, PastBooking},
+    ledger::{LedgerMatch, MatchedBy, MerchantRef, PastBooking, Shares},
     receipt::CardLast4,
     test_support::{BookedBuilder, ParsedBuilder, account, amount, source},
 };
@@ -55,6 +55,31 @@ fn books_the_edits_over_the_parsed_values() {
     assert_eq!(booked.amount, amount("1.00"));
     assert_eq!(booked.account, account("giro", "Giro"));
     assert_eq!(booked.category.as_deref(), Some("Household"));
+}
+
+#[test]
+fn books_the_merchant_found_in_the_ledger() {
+    let mut parsed = ParsedBuilder::complete()
+        .merchant("SPAR-Supermarkt")
+        .description("SPAR-Supermarkt: milk")
+        .payment(PaymentMethod::Cash)
+        .build();
+    let spar = Merchant::Existing(MerchantRef {
+        id: "6".to_owned(),
+        name: "Spar".to_owned(),
+    });
+    parsed.ledger = Some(LedgerMatch {
+        merchant: spar.clone(),
+        by: MatchedBy::Name,
+        shares: Shares::default(),
+        candidates: Vec::new(),
+    });
+
+    let booked =
+        BookedReceipt::new(&parsed, &ReceiptEdits::default(), &config(), source()).unwrap();
+
+    assert_eq!(booked.merchant, spar);
+    assert_eq!(booked.description, "Spar: milk");
 }
 
 #[test]

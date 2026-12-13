@@ -357,8 +357,8 @@ fn words(text: &str) -> Vec<String> {
 }
 
 /// The names of the blocking reasons that send `parsed` to review, e.g. `date_not_printed`. The
-/// fixtures have no merchant rules, so every receipt lacks a category; a user's rules give it, so
-/// the category's reasons do not count.
+/// fixtures have no ledger, so every receipt's category is the LLM's suggestion; a user's ledger
+/// settles it, so the category's reasons do not count.
 fn review_reasons(parsed: &ParsedReceipt) -> Vec<String> {
     parsed
         .review_reasons

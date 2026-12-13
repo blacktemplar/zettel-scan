@@ -539,6 +539,10 @@ are tested; generated Firefly requests are snapshot-tested; `scan --book --backe
 photo appends the receipt to a JSONL file.
 
 ### Phase 8 — Merchants and categories from the ledger
+**(In progress:** keys, VAT ids, the backends' merchant history, resolution, shares, the second
+request and `scan --book` are done (`docs/decisions.md`, 2026-12-13); open: the ideation on
+choosing candidates and the ledger snapshot for `eval`.**)**
+
 A receipt's category comes from the ledger's history: how the user categorized earlier bookings
 at the same merchant, also those booked before zettel-scan (by hand, by a bank import). Its
 shares (Groceries 80%, Household 10%, Drugstore 5%, others 5%) go to the LLM, which picks the

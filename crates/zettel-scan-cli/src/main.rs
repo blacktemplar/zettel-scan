@@ -273,7 +273,7 @@ fn main() -> anyhow::Result<()> {
                 .transpose()?;
             let config = parsing.config()?;
             let categories = book::categories(&booking, &config)?;
-            let parsed = report(
+            let mut parsed = report(
                 &input,
                 Some(ocr_time),
                 &llm,
@@ -282,6 +282,9 @@ fn main() -> anyhow::Result<()> {
                 &parsing,
                 args.record.as_deref(),
             )?;
+            let rows = rows::rebuild(&input.ocr);
+            let rows: Vec<&str> = rows.iter().map(rows::Row::text).collect();
+            book::look_up(&booking, &config, &mut parsed, &rows, &llm, &categories)?;
             let source = book::Source {
                 ocr_engine: input.ocr.engine.clone(),
                 llm_model: llm.config.model.clone(),

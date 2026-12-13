@@ -58,6 +58,7 @@ impl ParsedBuilder {
             vat_breakdown: Vec::new(),
             category: field(None),
             description: String::new(),
+            ledger: None,
             review_reasons: Vec::new(),
         })
     }

@@ -17,9 +17,15 @@ fn normalizes_case_punctuation_branch_numbers_and_legal_forms() {
     );
     assert_eq!(name("BILLA DANKT 1234 WIEN"), "billa dankt wien");
     assert_eq!(name("BIPA Parfumerien GmbH"), "bipa parfumerien");
-    assert_eq!(name("Müller Ges.m.b.H. & Co. KG"), "müller");
+    assert_eq!(name("Müller Ges.m.b.H. & Co. KG"), "muller");
     assert_eq!(name("dm-drogerie markt"), "dm drogerie markt");
     assert_eq!(MerchantName::new("GmbH 12"), None);
+}
+
+#[test]
+fn drops_accents_as_ocr_often_does() {
+    assert_eq!(name("ÖBB-Personenverkehr"), "obb personenverkehr");
+    assert_eq!(name("Café Straße Œuvre"), "cafe strasse oeuvre");
 }
 
 #[test]
@@ -233,6 +239,21 @@ fn a_receipt_without_keys_is_found_by_its_name() {
         resolution,
         Resolution::Certain {
             merchant: merchant("1", "Billa"),
+            by: MatchedBy::Name,
+        }
+    );
+}
+
+#[test]
+fn a_name_read_without_its_accents_is_found_by_its_name() {
+    let ledger = Ledger::new().merchant("1", "ÖBB-Personenverkehr AG");
+
+    let resolution = ledger.resolve(&[], Some("OBB Personenverkehr AG"));
+
+    assert_eq!(
+        resolution,
+        Resolution::Certain {
+            merchant: merchant("1", "ÖBB-Personenverkehr AG"),
             by: MatchedBy::Name,
         }
     );

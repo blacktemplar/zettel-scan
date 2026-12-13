@@ -18,10 +18,11 @@ pub mod vat;
 
 pub use vat::VatId;
 
-/// A merchant's name, normalized to compare names however printed: lower case, its words
-/// separated by single spaces; dots dropped (`Ges.m.b.H.` is one word), any other character but
-/// letters and digits separating words; words with digits (branch numbers) and legal forms
-/// (`GmbH`, `AG`, ..) dropped. Never empty.
+/// A merchant's name, normalized to compare names however printed: lower case, accents of Latin
+/// letters dropped (`ö` as `o`, `ß` as `ss`, as OCR often reads them), its words separated by
+/// single spaces; dots dropped (`Ges.m.b.H.` is one word), any other character but letters and
+/// digits separating words; words with digits (branch numbers) and legal forms (`GmbH`, `AG`,
+/// ..) dropped. Never empty.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct MerchantName(String);
 
@@ -35,7 +36,12 @@ const LEGAL_FORMS: [&str; 24] = [
 impl MerchantName {
     /// `name` normalized; `None` if no word is left.
     pub fn new(name: &str) -> Option<MerchantName> {
-        let lower = name.to_lowercase().replace('.', "");
+        let lower: String = name
+            .to_lowercase()
+            .chars()
+            .filter(|c| *c != '.')
+            .flat_map(unaccented)
+            .collect();
         let words: Vec<&str> = lower
             .split(|c: char| !c.is_alphanumeric())
             .filter(|word| {
@@ -54,6 +60,31 @@ impl MerchantName {
     pub fn words(&self) -> impl Iterator<Item = &str> {
         self.0.split(' ')
     }
+}
+
+/// `c` (lower case) without its accent; `ß` as `ss`, `æ` as `ae`, `œ` as `oe`.
+fn unaccented(c: char) -> impl Iterator<Item = char> {
+    let base = match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ą' | 'ă' => 'a',
+        'ç' | 'ć' | 'č' => 'c',
+        'ď' | 'đ' => 'd',
+        'è' | 'é' | 'ê' | 'ë' | 'ę' | 'ě' => 'e',
+        'ì' | 'í' | 'î' | 'ï' => 'i',
+        'ł' | 'ľ' | 'ĺ' => 'l',
+        'ñ' | 'ń' | 'ň' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ő' => 'o',
+        'ř' | 'ŕ' => 'r',
+        'ś' | 'š' | 'ș' | 'ş' => 's',
+        'ť' | 'ț' | 'ţ' => 't',
+        'ù' | 'ú' | 'û' | 'ü' | 'ů' | 'ű' => 'u',
+        'ý' | 'ÿ' => 'y',
+        'ź' | 'ż' | 'ž' => 'z',
+        'ß' => return ['s', 's'].into_iter().take(2),
+        'æ' => return ['a', 'e'].into_iter().take(2),
+        'œ' => return ['o', 'e'].into_iter().take(2),
+        other => other,
+    };
+    [base, base].into_iter().take(1)
 }
 
 impl fmt::Display for MerchantName {

@@ -2,7 +2,7 @@
 //!
 //! A baseline (PLAN.md Phase 8, "Choosing the candidates"): the higher of two measures. Shared
 //! words find a ledger's short name in a receipt's long one (`Spar` in `SPAR-Supermarkt Sabrina
-//! Meusburger`), also inside a longer word (`spar` in `interspar`); character trigrams find a
+//! Muster`), also inside a longer word (`spar` in `interspar`); character trigrams find a
 //! name misread by OCR (`SPARO`, `BlLLA`).
 
 use std::collections::BTreeSet;
@@ -76,7 +76,7 @@ mod tests {
 
     #[test]
     fn finds_the_ledgers_short_name_in_a_long_one_read() {
-        assert!((similar("SPAR-Supermarkt Sabrina Meusburger", "Spar") - 1.0).abs() < 1e-9);
+        assert!((similar("SPAR-Supermarkt Anna Muster", "Spar") - 1.0).abs() < 1e-9);
         assert!(similar("INTERSPAR Dornbirn", "Spar") > 0.99);
     }
 

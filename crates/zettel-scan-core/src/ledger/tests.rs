@@ -12,8 +12,8 @@ fn name(text: &str) -> String {
 #[test]
 fn normalizes_case_punctuation_branch_numbers_and_legal_forms() {
     assert_eq!(
-        name("SPAR-Supermarkt Sabrina Meusburger"),
-        "spar supermarkt sabrina meusburger"
+        name("SPAR-Supermarkt Anna Muster"),
+        "spar supermarkt anna muster"
     );
     assert_eq!(name("BILLA DANKT 1234 WIEN"), "billa dankt wien");
     assert_eq!(name("BIPA Parfumerien GmbH"), "bipa parfumerien");
@@ -269,7 +269,7 @@ fn a_misread_or_longer_name_puts_the_right_merchants_among_the_candidates() {
 
     assert_eq!(candidates(&ledger.resolve(&[], Some("SPARO"))), ["3", "2"]);
     assert_eq!(
-        candidates(&ledger.resolve(&[], Some("SPAR-Supermarkt Sabrina Meusburger"))),
+        candidates(&ledger.resolve(&[], Some("SPAR-Supermarkt Anna Muster"))),
         ["2", "3"]
     );
 }

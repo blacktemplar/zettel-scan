@@ -395,7 +395,7 @@ fn keys(receipt: &ParsedReceipt) -> Vec<String> {
 fn keys_the_merchant_by_register_id_name_and_printed_vat_id() {
     let receipt = Extract::new()
         .qr(QrBuilder::new().register_id("KASSE-1"))
-        .answer(|a| a.merchant = text("SPAR-Supermarkt Meusburger GmbH"))
+        .answer(|a| a.merchant = text("SPAR-Supermarkt Muster GmbH"))
         .run(
             ReceiptBuilder::new()
                 .qr("qr")
@@ -407,7 +407,7 @@ fn keys_the_merchant_by_register_id_name_and_printed_vat_id() {
         keys(&receipt),
         [
             "register: KASSE-1",
-            "name: spar supermarkt meusburger",
+            "name: spar supermarkt muster",
             "vat: ATU13585627"
         ]
     );
@@ -442,10 +442,10 @@ fn keys_no_vat_id_whose_check_fails() {
 #[test]
 fn takes_the_llm_merchant_as_a_guess() {
     let receipt = Extract::new()
-        .answer(|a| a.merchant = text("  Gasthof   Traube "))
+        .answer(|a| a.merchant = text("  Gasthof   Linde "))
         .run(ReceiptBuilder::new());
 
-    assert_eq!(receipt.merchant.value.as_deref(), Some("Gasthof Traube"));
+    assert_eq!(receipt.merchant.value.as_deref(), Some("Gasthof Linde"));
     assert!(has(&receipt, &ReviewReason::MerchantGuess));
 }
 

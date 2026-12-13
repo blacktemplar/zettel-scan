@@ -810,7 +810,7 @@ runs.
   brings a wrong history and so a wrong category that would not be flagged.
 - **VAT ids found in the OCR text, checked by their check digit:** on the first end-to-end test
   (a Spar receipt, qwen3.5:9b with the photo) the LLM answered no `vat_id` although OCR read
-  `ATU75023957` without error. Nearly every EU VAT id has a check digit (Austria: a weighted digit
+  the merchant's VAT id without error. Nearly every EU VAT id has a check digit (Austria: a weighted digit
   sum mod 10; Germany: ISO 7064 MOD 11,10; Italy: Luhn; Belgium, Netherlands, France: mod 97 or
   mod 11), and all 9 Austrian ids of the private receipts pass Austria's. The check detects a
   misread (any single digit, most swaps) but cannot correct one: trying OCR's usual confusions
@@ -849,8 +849,8 @@ runs.
 - **If the second request fails** the receipt is settled without it: an uncertain merchant is
   then new, to review; a certain one keeps the first request's category, checked as usual.
 - **End to end** (the Spar receipt, qwen3.5:9b with the photo, the dummy ledger): the LLM read
-  the franchisee's name (`SPAR-Supermarkt Sabrina Meusburger`) and again no VAT id, which the
-  OCR text gave (`ATU75023957`). Candidates Interspar, Spar, dm (`markt` in `supermarkt`); the
+  the franchisee's name (`SPAR-Supermarkt Anna Muster`) and again no VAT id, which the
+  OCR text gave. Candidates Interspar, Spar, dm (`markt` in `supermarkt`); the
   second request (17 s, 372 + 20 tokens) chose Spar and Groceries, to review once. Booked, its
   keys in the notes; the same photo again found Spar by the name read, sent no second request
   and needed no review but for the duplicate it was.
@@ -865,8 +865,8 @@ runs.
 ## 2026-12-13: `eval` on a fake ledger; choosing the candidates (Phase 8)
 
 - **`eval` settles with a fake ledger:** next to a `ledger.jsonl` (`fixtures/private/`: 138
-  bookings, 15 merchants named as users and bank imports name them, Spar as three merchants;
-  Gasthof Traube, HiperDino and Intersport left out), each parse is settled as `scan --book`
+  bookings, 15 merchants named as users and bank imports name them, one chain as three
+  merchants; three of the receipts' shops left out), each parse is settled as `scan --book`
   does. The second request's answers are recorded per answer set and mode in `llm-choice/`, with
   the question, and asked again with `--llm-model` when the question changes. New columns:
   the ledger's merchant and the category; the summary counts the second requests and how often
@@ -875,7 +875,7 @@ runs.
   answers read (with no keys: the path without a QR code or VAT id), against the fake ledger and
   against it with 80 generic merchants added. The baseline (shared words or trigram Dice, at
   least 0.25, at most 10) missed two: `OBB` (OCR without the umlaut's dots, ledger `ÖBB-..`) and
-  `GUTMANN GMBH` (Eni's franchisee: the known gap, only keys cover it). **Accents are now dropped
+  a petrol station's franchisee company (the known gap, only keys cover it). **Accents are now dropped
   in the normalized name** (a table of our own; `unicode-normalization`/`deunicode` would add a
   crate for the same); `OBB Personenverkehr AG` is then found by its name. Folding umlauts to
   `ae`/`oe`/`ue` did not help (OCR drops the dots). Jaro-Winkler per word missed 5. With 95

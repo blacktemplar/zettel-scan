@@ -565,7 +565,7 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
   receipt with the same key: the ledger keeps what merchant rules would have.
 - **Keys on merchants too, written by hand:** for a merchant's first receipt, or a name no measure
   of text links to it (a franchisee's company), the user can give a merchant keys of its own:
-  lines `zettel-scan name: XY Gastronomie GmbH`, `zettel-scan vat: ATU75023957` in its notes
+  lines `zettel-scan name: XY Gastronomie GmbH`, `zettel-scan vat: ATU13585627` in its notes
   (Firefly: the expense account's notes, which the account list returns, so no extra request).
   `MerchantRef` gets `keys`; resolution step 1 counts a merchant's own keys like its bookings'.
   A backend without merchant objects (JSON Lines) would need a configuration section instead,
@@ -583,7 +583,7 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
      The second request (below) picks one of them or none; the pick goes to review
      (`MerchantSuggested`, blocking), none is a new merchant named as read, to review
      (`NewMerchant`, blocking). Similarity only finds candidates; whether `SPAR-Supermarkt
-     Sabrina Meusburger` is `Spar` or `Interspar`, or a franchisee's company a brand, is the
+     Anna Muster` is `Spar` or `Interspar`, or a franchisee's company a brand, is the
      LLM's judgement.
 - **Choosing the candidates, ideation first:** before building step 3, compare ways to gather
   candidates on the private receipts' names (as the LLM read them) against the fake ledger of

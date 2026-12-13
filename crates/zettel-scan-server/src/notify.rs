@@ -51,8 +51,8 @@ struct Ntfy {
 }
 
 impl Ntfy {
-    /// The request publishing `notification`: a JSON message to the server's root, which takes
-    /// any text in title and message (headers would need encoding).
+    /// The request publishing `notification`: a JSON message to the server's root URL (with its
+    /// slash), which takes any text in title and message (headers would need encoding).
     fn request(&self, notification: &Notification) -> HttpRequest {
         let mut message = json!({
             "topic": self.topic,
@@ -68,7 +68,7 @@ impl Ntfy {
         }
         HttpRequest {
             method: Method::Post,
-            url: self.url.trim_end_matches('/').to_owned(),
+            url: format!("{}/", self.url.trim_end_matches('/')),
             headers,
             body: Body::Json(message),
         }
@@ -96,7 +96,7 @@ mod tests {
 
     fn ntfy(token: Option<&str>) -> Ntfy {
         Ntfy {
-            url: "https://ntfy.example.org/".to_owned(),
+            url: "https://ntfy.example.org".to_owned(),
             topic: "receipts".to_owned(),
             token: token.map(str::to_owned),
             io: Io::new().unwrap(),
@@ -116,7 +116,7 @@ mod tests {
         let request = ntfy(None).request(&notification());
 
         assert_eq!(request.method, Method::Post);
-        assert_eq!(request.url, "https://ntfy.example.org");
+        assert_eq!(request.url, "https://ntfy.example.org/");
         assert_eq!(request.headers, []);
         assert_eq!(
             request.body,

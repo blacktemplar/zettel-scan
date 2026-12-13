@@ -88,6 +88,6 @@ curl -X POST -H "Authorization: Bearer $ZETTEL_SCAN_TOKEN" \
 ## Notifications
 
 When a receipt is read, the user is told whether it was booked, waits for review (with why) or
-failed. Behind the `Notifier` trait; the first is ntfy: a JSON message posted to the server's
-root (`{"topic", "title", "message", "click"}`), the link `<--url>/receipts/<id>`. A failed
+failed. Behind the `Notifier` trait; the first is ntfy: a JSON message posted to the server's root URL
+(`{"topic", "title", "message", "click"}`), the link `<--url>/receipts/<id>`. A failed
 notification is logged, nothing more. Receipts the user books or edits are not notified.

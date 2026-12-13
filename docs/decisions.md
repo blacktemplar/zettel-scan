@@ -929,9 +929,11 @@ runs.
   storage comes when the settings edit them.
 - **Authentication:** one bearer token (at least 16 characters, compared in constant time);
   plain HTTP, behind a reverse proxy with TLS. A browser's login (Phase 10) is decided then.
-- **ntfy** (VERIFY pending: `docs.ntfy.sh` was refused by the proxy, now in its allowed hosts):
-  a JSON message posted to the server's root (`topic`, `title`, `message`, `click`), since a
-  title with umlauts would need encoding in a header. Tested against a fake listener only.
+- **ntfy** (VERIFY, docs.ntfy.sh, "Publish as JSON", "Access tokens"): a JSON message
+  (`topic`, `title`, `message`, `click`) posted to the server's root URL with its slash, not to
+  the topic's; an access token as `Authorization: Bearer`. JSON, since a title with umlauts in
+  a header needs RFC 2047 encoding where a client sends no UTF-8. Tested against a fake
+  listener only, not a real ntfy.
   Only receipts the worker read are notified, not the user's own actions.
 - **Not yet:** the refusal of a hosted LLM endpoint without `hosted: true` (§4.5): the server
   asks whatever `[llm]` names. An LLM answer that does not parse fails the receipt (retry asks

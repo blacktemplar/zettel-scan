@@ -284,8 +284,9 @@ impl Shares {
         self.count(category) * 100 < RARE_PERCENT * self.total() || self.total() == 0
     }
 
-    /// The shares as text, e.g. `Groceries 84%, Household 11%, Drugstore 5%`; the categories less
-    /// common than [`RARE_PERCENT`] summed up as `others`.
+    /// The shares as text, with the number of bookings they are of, e.g. `19 purchases:
+    /// Groceries 84%, Household 10%, Drugstore 5%`; the categories less common than
+    /// [`RARE_PERCENT`] summed up as `others`.
     pub fn summary(&self) -> String {
         let total = self.total();
         if total == 0 {
@@ -304,7 +305,8 @@ impl Shares {
         if others > 0 {
             parts.push(format!("others {}%", percent(others)));
         }
-        parts.join(", ")
+        let purchases = if total == 1 { "purchase" } else { "purchases" };
+        format!("{total} {purchases}: {}", parts.join(", "))
     }
 }
 

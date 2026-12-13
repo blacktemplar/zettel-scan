@@ -284,7 +284,8 @@ You match a shopping receipt to the user's bookkeeping. Given are what the recei
 user's merchants it may be from (candidates; for each, how the user categorized earlier \
 purchases there) and the user's categories.
 - merchant: the candidate that is the receipt's shop; null if none is. The receipt may name \
-the shop differently from the user: by its company, a franchisee, a branch or with OCR errors.
+the shop differently from the user: by its company, a franchisee, a branch or with OCR errors. \
+Of candidates the receipt fits equally well, the one the user bought from more often is likelier.
 - category: of this purchase, one of the categories: usually the merchant's most common one, \
 unless what was bought clearly belongs to another.";
 

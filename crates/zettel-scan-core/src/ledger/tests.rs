@@ -316,7 +316,7 @@ fn shares_count_the_categorized_bookings_the_most_common_first() {
     assert!(!shares.is_most_common("Household"));
     assert_eq!(
         shares.summary(),
-        "Groceries 84%, Household 10%, Drugstore 5%"
+        "19 purchases: Groceries 84%, Household 10%, Drugstore 5%"
     );
 }
 
@@ -327,7 +327,7 @@ fn a_category_under_five_percent_is_rare() {
     assert!(shares.is_rare("Drugstore"));
     assert!(shares.is_rare("Clothing"));
     assert!(!shares.is_rare("Groceries"));
-    assert_eq!(shares.summary(), "Groceries 90%, others 9%");
+    assert_eq!(shares.summary(), "21 purchases: Groceries 90%, others 9%");
     assert!(Shares::default().is_rare("Groceries"));
 }
 
@@ -531,7 +531,7 @@ fn looks_up_a_receipts_merchant_and_history_in_a_backend() {
     );
     assert_eq!(
         histories[0].shares.summary(),
-        "Groceries 66%, Household 33%"
+        "3 purchases: Groceries 66%, Household 33%"
     );
 }
 
@@ -556,7 +556,10 @@ fn shows_the_receipt_and_the_candidates_with_their_shares() {
     assert_eq!(
         input.candidates,
         [
-            ("Spar (1)".to_owned(), "Groceries 100%".to_owned()),
+            (
+                "Spar (1)".to_owned(),
+                "3 purchases: Groceries 100%".to_owned()
+            ),
             (
                 "Spar (2)".to_owned(),
                 "no bookings with a category".to_owned()

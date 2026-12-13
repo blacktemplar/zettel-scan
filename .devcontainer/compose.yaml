@@ -1,8 +1,20 @@
-# The dev container `dev` and its proxy; see README.md for what this protects against. The variables
-# come from .env, which initialize.sh writes on the host before the containers start.
+# The dev container `dev`, its proxy and a dummy Firefly III; see README.md for what this protects
+# against. The variables come from .env, which initialize.sh writes on the host before the
+# containers start.
 
 # one project per checkout (worktrees share the name of their directory)
 name: ${COMPOSE_NAME}
+
+# the dummy Firefly III's settings, shared by `firefly` and `firefly-init`
+x-firefly-environment: &firefly-environment
+  # a dummy instance only the sandbox network reaches, so a key in the repository does no harm
+  APP_KEY: zettel-scan-dummy-firefly-key-32
+  APP_URL: http://firefly:8080
+  DB_CONNECTION: sqlite
+  TZ: Europe/Vienna
+  TRUSTED_PROXIES: "**"
+  MAIL_MAILER: log
+  SITE_OWNER: dev@zettel-scan.invalid
 
 services:
   dev:
@@ -24,9 +36,11 @@ services:
       HTTP_PROXY: http://proxy:3128
       https_proxy: http://proxy:3128
       http_proxy: http://proxy:3128
-      # chromedriver and the pages under test
-      NO_PROXY: localhost,127.0.0.1,::1
-      no_proxy: localhost,127.0.0.1,::1
+      # chromedriver and the pages under test; the dummy Firefly III
+      NO_PROXY: localhost,127.0.0.1,::1,firefly
+      no_proxy: localhost,127.0.0.1,::1,firefly
+      FIREFLY_DEV_URL: http://firefly:8080
+      FIREFLY_DEV_TOKEN_FILE: /run/firefly/token
       NODE_USE_ENV_PROXY: "1"
       CLAUDE_CONFIG_DIR: /home/dev/.claude
       DISABLE_AUTOUPDATER: "1"
@@ -56,22 +70,69 @@ services:
       - claude:/home/dev/.claude
       - cargo:/home/dev/.cargo
       - cache:/home/dev/.cache
+      # the dummy Firefly III's token (firefly-init)
+      - firefly-token:/run/firefly:ro
     depends_on:
-      target-owner:
+      volume-owner:
         condition: service_completed_successfully
 
   # a new volume belongs to root, unless the image has its mount point, which can't know where the
-  # checkout is
-  target-owner:
+  # checkout is; the token's belongs to Firefly's user `www-data` (uid 33), who writes it
+  volume-owner:
     build: .
     user: root
-    command: chown ${USER_ID} /target
+    command: sh -c "chown ${USER_ID} /target && chown 33 /firefly-token"
     cap_drop: [ALL]
     cap_add: [CHOWN]
     security_opt: [no-new-privileges:true]
     network_mode: none
     volumes:
       - target:/target
+      - firefly-token:/firefly-token
+
+  # a dummy Firefly III to develop and test the Firefly backend against, never the user's own; only
+  # on the internal network, so it reaches nothing and only the containers here reach it
+  firefly:
+    # the version the user runs
+    image: fireflyiii/core:version-6.7.17
+    environment: *firefly-environment
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [sandbox]
+    volumes:
+      # the SQLite database, the OAuth keys and the logs
+      - firefly-storage:/var/www/html/storage
+      - firefly-upload:/var/www/html/storage/upload
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:8080/health]
+      interval: 5s
+      timeout: 5s
+      # the first start creates the database
+      start_period: 5m
+      start_interval: 5s
+
+  # once `firefly` is up: its user and a new token for the dev container (firefly/token.php)
+  firefly-init:
+    image: fireflyiii/core:version-6.7.17
+    # not the image's entrypoint, which would start Firefly
+    entrypoint: [php, /firefly-init/token.php]
+    environment:
+      <<: *firefly-environment
+      FIREFLY_TOKEN_FILE: /firefly-token/token
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    network_mode: none
+    volumes:
+      - firefly-storage:/var/www/html/storage
+      # else the image's VOLUME leaves an anonymous volume behind on every start
+      - firefly-upload:/var/www/html/storage/upload
+      - ./firefly/token.php:/firefly-init/token.php:ro
+      - firefly-token:/firefly-token
+    depends_on:
+      firefly:
+        condition: service_healthy
+      volume-owner:
+        condition: service_completed_successfully
 
   proxy:
     build: proxy
@@ -96,6 +157,10 @@ networks:
 
 volumes:
   target:
+  # the dummy Firefly III's, one per checkout
+  firefly-storage:
+  firefly-upload:
+  firefly-token:
   # shared by every checkout: the sign-in of Claude Code, the crates, the downloads of the tools
   claude:
     name: ${PROJECT}-claude

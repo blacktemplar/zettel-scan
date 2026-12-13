@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fails if Firefly is mentioned outside its backend module, the backend selection, docs and
-# this check: nothing else may know a backend's types, endpoints or ids (PLAN.md, Phase 7).
+# Fails if Firefly is mentioned outside its backend module, the backend selection, docs, the
+# dev container's dummy instance (and the script seeding it) and this check: nothing else may know a backend's types, endpoints or ids (PLAN.md, Phase 7).
 set -euo pipefail
 
 found=$(git grep -il firefly -- . \
@@ -10,7 +10,8 @@ found=$(git grep -il firefly -- . \
     ':!crates/zettel-scan-core/src/backends.rs' \
     ':!crates/zettel-scan-core/src/config.rs' \
     ':!crates/zettel-scan-cli/src/book.rs' \
-    ':!.devcontainer/proxy/allowed-domains.txt' \
+    ':!.devcontainer/' \
+    ':!scripts/seed-firefly-dev.py' \
     ':!.pre-commit-config.yaml' \
     ':!scripts/check-firefly-confined.sh' || true)
 

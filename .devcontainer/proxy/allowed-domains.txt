@@ -84,3 +84,6 @@ paddle-model-ecology.bj.bcebos.com
 # Zed's JSON/TOML language servers: the schema catalog
 www.schemastore.org
 json.schemastore.org
+
+# Docker Hub: the tags of the images in compose.yaml (e.g. fireflyiii/core)
+hub.docker.com

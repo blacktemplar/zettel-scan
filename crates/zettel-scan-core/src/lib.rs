@@ -7,6 +7,7 @@ pub mod config;
 pub mod extract;
 pub mod flow;
 pub mod http;
+pub mod ledger;
 pub mod llm;
 pub mod ocr;
 pub mod qr;

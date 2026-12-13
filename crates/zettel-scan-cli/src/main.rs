@@ -93,6 +93,9 @@ enum Command {
         /// The fixtures directory; its `private` subdirectory is read too.
         #[arg(default_value = "fixtures")]
         dir: PathBuf,
+        /// Asks this LLM the second requests not recorded (with a fake ledger).
+        #[command(flatten)]
+        llm: llm::LlmArgs,
     },
     /// Books a receipt `scan --book` saved without booking it, with no new OCR or LLM run; lists
     /// the receipts waiting without an id.
@@ -323,7 +326,7 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::LlmCheck { parsing, llm } => llm::check(parsing.llm(&llm)?),
-        Command::Eval { dir } => eval::run(&dir),
+        Command::Eval { dir, llm } => eval::run(&dir, llm.llm(None)?.as_ref()),
         Command::Export { path } => book::export(&path),
         Command::Backend { parsing } => book::show(&parsing.config()?),
         Command::Book {

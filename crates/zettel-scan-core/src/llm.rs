@@ -292,7 +292,7 @@ unless what was bought clearly belongs to another.";
 const CHOICE_SCHEMA_NAME: &str = "choice";
 
 /// What the second request shows the model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChoiceInput {
     /// What the receipt shows: the merchant read, its top rows, what was bought, the total.
     pub receipt: String,

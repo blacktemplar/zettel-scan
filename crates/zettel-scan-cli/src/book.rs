@@ -390,19 +390,10 @@ pub(crate) fn look_up(
     if !args.book {
         return Ok(());
     }
-    let backend = backend(config)?;
-    if !backend.capabilities().merchant_history {
+    let Some(mut reader) = LedgerReader::new(config)? else {
         return Ok(());
-    }
-    let mut io = Io::new(None, false)?;
-    let name = parsed.merchant.value.as_deref().and_then(MerchantName::new);
-    let resolution = run(
-        ledger::look_up(&*backend, parsed.merchant_keys.clone(), name),
-        &mut io,
-    )?
-    .context("looking up the merchant")?;
-    let histories = run(ledger::histories(&*backend, &resolution), &mut io)?
-        .context("reading the merchant's history")?;
+    };
+    let (resolution, histories) = reader.resolve(parsed)?;
     print_ledger(&resolution, &histories);
     let choice = match ledger::question(parsed, &resolution, &histories) {
         Some(asked) => {
@@ -432,6 +423,68 @@ pub(crate) fn look_up(
             + "\n"
     );
     Ok(())
+}
+
+/// Reads a ledger's merchants and their histories, writing nothing.
+pub(crate) struct LedgerReader {
+    backend: Box<dyn LedgerBackend>,
+    io: Io,
+}
+
+impl LedgerReader {
+    /// A reader of `config`'s backend; `None` if it keeps no merchant history.
+    ///
+    /// # Errors
+    ///
+    /// If no backend is configured or its client cannot be built.
+    pub(crate) fn new(config: &Config) -> anyhow::Result<Option<Self>> {
+        LedgerReader::of(backend(config)?)
+    }
+
+    /// A reader of `backend`; `None` if it keeps no merchant history.
+    ///
+    /// # Errors
+    ///
+    /// If the HTTP client cannot be built.
+    pub(crate) fn of(backend: Box<dyn LedgerBackend>) -> anyhow::Result<Option<Self>> {
+        if !backend.capabilities().merchant_history {
+            return Ok(None);
+        }
+        Ok(Some(LedgerReader {
+            backend,
+            io: Io::new(None, false)?,
+        }))
+    }
+
+    /// The merchant `parsed` is (by its keys and name) and the histories of it or of the
+    /// candidates.
+    ///
+    /// # Errors
+    ///
+    /// If the backend fails.
+    pub(crate) fn resolve(
+        &mut self,
+        parsed: &ParsedReceipt,
+    ) -> anyhow::Result<(Resolution, Vec<History>)> {
+        let name = parsed.merchant.value.as_deref().and_then(MerchantName::new);
+        let resolution = run(
+            ledger::look_up(&*self.backend, parsed.merchant_keys.clone(), name),
+            &mut self.io,
+        )?
+        .context("looking up the merchant")?;
+        let histories = run(ledger::histories(&*self.backend, &resolution), &mut self.io)?
+            .context("reading the merchant's history")?;
+        Ok((resolution, histories))
+    }
+
+    /// The ledger's categories.
+    ///
+    /// # Errors
+    ///
+    /// If the backend fails.
+    pub(crate) fn categories(&mut self) -> anyhow::Result<Vec<String>> {
+        Ok(run(self.backend.list_categories(), &mut self.io)?.unwrap_or_default())
+    }
 }
 
 /// Prints how the merchant was resolved and the histories read.

@@ -754,3 +754,70 @@ booked was not what had been checked. Now `scan --book` saves the extracted rece
 photo as pending, and `book <id>` books that, with the corrections and `--confirm`, as the
 server's review list will (Phase 8). An edited merchant also replaces the merchant read at the
 start of the description (Firefly shows it as the transaction's title).
+
+## 2026-12-13: Categories from the ledger's history, not merchant rules (plan change)
+
+The user's proposal: no merchant map; a receipt's category comes from how the ledger's earlier
+bookings at the same merchant are categorized. Phase 9 (merchant rules learned on review) is
+replaced by Phase 8, before the server, since it changes the trait and the pipeline the server
+runs.
+
+- **Shares for the LLM, not a rule:** the merchant's newest 100 categorized bookings give the
+  shares of its categories (at least 5% by name, the rest as "others"); a second, short LLM
+  request (text only) picks the category of this purchase from them, the summary and the total.
+  A category with a share under 5%, or a merchant without a categorized booking, goes to
+  review. A merchant the user bought from before is known from the first receipt, also from
+  bookings made by hand or by a bank import, and a correction in the ledger counts at once;
+  merchant rules would learn only from zettel-scan's own reviews.
+- **A second request only where it can change something** (the user's idea): the merchant is
+  known only after the first request, which reads it, so the shares can only go to a second
+  one. The first still picks a category without them; if that is the merchant's most common
+  one, purchase and history agree and it stands. Without history the second request has nothing
+  to add. For the category it runs only when the first's category is not the most common one (it
+  also runs when the merchant is uncertain, see below); `eval` shows
+  whether it then changes enough to stay.
+- **A fresh request, not the first chat continued:** continuing would send the photo and the OCR
+  text again, the bulk of the first request's time, unless the server reuses its prompt cache
+  (llama.cpp does; not every server, so nothing relies on it). The second request sees only the
+  summary; if that proves too little, continuing on a caching server can be measured.
+- **Identifying the merchant before the first request** (by VAT id or register id from the OCR
+  text and QR code) could put the shares into it, but only for receipts with such a key: a second
+  way through the pipeline for little gain.
+- **Merchant keys in the ledger instead of merchant rules:** every booking stores its receipt's
+  register id, name as read (normalized) and VAT id; resolution tries them before the name. So a
+  merchant confirmed once is found again, also when misread the same way (`SPARO`) or named after
+  a franchisee's company, and the user's corrections in the ledger move the keys with the
+  bookings. The cost: switching ledgers loses the keys (the new ledger has no history either).
+- **Most specific key first:** register id (one till), name as read, VAT id (a company: Spar,
+  Eurospar and Interspar may share one). A key whose bookings name more than one merchant decides
+  nothing.
+- **Without keys, the LLM picks the merchant** (the user's point): the VAT id needs a check per
+  country, so it will not cover every receipt, and a register id needs a QR code. Without a key,
+  similarity only gathers candidates (at most 10) and the second request picks one or none: a
+  franchisee's name or a chain's format is judgement, not character overlap. The second request
+  then answers merchant and category together, with each candidate's shares; with a certain
+  merchant it has one candidate. The pick is confirmed on review once; the name as read, stored
+  with the booking, finds it next time without the LLM.
+- **Keys on merchants, in the ledger** (the user's idea, for the first receipt of a merchant no
+  text measure finds): lines `zettel-scan name: ..`/`zettel-scan vat: ..` in the merchant's
+  notes. In Firefly an expense account's notes can be set through the API and the UI and come
+  with the account list (tried on the dummy instance; the account search does not look into
+  them, which resolution does not need). In the ledger rather than in our configuration: they
+  stay with their merchant through a rename and are edited where merchants are. Keys learned on
+  review stay on the bookings, which follow the user's corrections, and leave the user's
+  accounts untouched.
+- **A merchant found only by similarity goes to review,** as does a new one: a wrong merchant
+  brings a wrong history and so a wrong category that would not be flagged.
+- **VAT ids found in the OCR text, checked by their check digit:** on the first end-to-end test
+  (a Spar receipt, qwen3.5:9b with the photo) the LLM answered no `vat_id` although OCR read
+  `ATU75023957` without error. Nearly every EU VAT id has a check digit (Austria: a weighted digit
+  sum mod 10; Germany: ISO 7064 MOD 11,10; Italy: Luhn; Belgium, Netherlands, France: mod 97 or
+  mod 11), and all 9 Austrian ids of the private receipts pass Austria's. The check detects a
+  misread (any single digit, most swaps) but cannot correct one: trying OCR's usual confusions
+  would let about one in ten wrong candidates through, so a failing id is dropped. The LLM's
+  `vat_id` stays as a fallback for countries without an implemented check, if printed and valid.
+- **The training store goes:** the ledger holds the booked receipts (merchant, category, items in
+  the notes), so few-shot examples can come from it.
+- **Open:** how the user's Firefly names its expense accounts (one per merchant, or one per
+  bank-import string and store), which decides how hard resolution step 3 has to work; the
+  Firefly endpoints and the notes search (**VERIFY**).

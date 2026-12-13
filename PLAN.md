@@ -679,9 +679,21 @@ notification is sent; a doubtful one appears on the review list and is booked on
     endpoint only after the warning of §4.5), notifications, auto-book toggle.
   - The UI reads `capabilities()` and adapts: hide attachments/tags/duplicate warnings when
     unsupported; category picker vs free-text field.
+- What the server needs for it (left from Phase 9, `docs/server.md`):
+  - **Lists for the pickers:** the ledger's merchants, categories and accounts, and the
+    backend's capabilities, through the API.
+  - **A page per receipt** at `/receipts/<id>`, where the notifications link.
+  - **A login for the browser** instead of the bearer token in every request (e.g. the token
+    once, then a cookie); the API's clients keep the token.
+  - **Writable settings:** the configuration and the secrets (today from the environment)
+    stored by the server, so that the settings screen can change them; a hosted LLM endpoint
+    (`hosted`, `hosted_photo`) set only after the warning of §4.5.
+  - **`LlmAnswerInvalid`:** an LLM answer that does not parse sends the receipt to review with
+    the raw reply kept and shown (§4.5), instead of failing it.
 
-**Done when:** on a phone's browser, a photo is taken and uploaded, its notification arrives, and
-the receipt can be reviewed and edited in the list.
+**Done when:** on a phone's browser, a photo is taken and uploaded, its notification arrives
+(through a real ntfy: ntfy.sh or a self-hosted one, §7), and the receipt can be reviewed and
+edited in the list.
 
 ### Phase 11 — Native capture (Android, iOS)
 Only the capture changes; everything else stays the web app's.
@@ -689,6 +701,9 @@ Only the capture changes; everything else stays the web app's.
   **VERIFY**) and VisionKit's document camera (iOS): automatic capture, cropped and straightened.
   QR codes are decoded from the scanned image, which is far easier than from a raw photo.
 - A live QR scan before the photo only if QR codes are still often missed.
+- The photo's time (from the scanner, or the photo's EXIF data) sent with the upload as
+  `captured_at`, the date's fallback; the server passes none so far (browsers often strip EXIF
+  data).
 
 **Done when:** on a real device, a receipt is scanned, uploaded and booked; its QR code is read
 from the scanned image.

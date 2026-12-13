@@ -277,7 +277,8 @@ pub enum OutputMode {
   button in the settings (and `zettel-scan-cli llm-check`) sends a tiny request in each mode and
   proposes the strongest that works.
 - **What is sent:** the OCR text (rebuilt rows), the receipt's photo (cut to the paper, upright,
-  at most `image_megapixels`, by default 1); in the category request (Phase 8) the merchant, the
+  at most `image_megapixels`, by default 1) and the user's category names; in the category
+  request (Phase 8) the merchant, the
   summary, the total, the user's category names and the merchant's category shares. Never the QR code's
   signature, account names or tokens. The photo makes the model's answer better (on the private
   receipts every merchant, date, time and total right, `docs/decisions.md`); the checks still
@@ -568,11 +569,14 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
   4. Else a new merchant, named as read, to review (`NewMerchant`, blocking).
 - **Category shares:** of the newest 100 bookings of the merchant with a category (those without
   one don't count). Categories with at least 5% are named, the rest summed up as "others".
-- **Category request:** a second LLM request, text only and short (seconds, not the first's
-  minutes): the merchant, the summary (or items) and total, the shares and the user's categories;
-  the answer is one category. The first request no longer asks for a category. **The category
-  goes to review** (`CategorySuggested`, blocking) if its share is below 5% (also one the
-  merchant never had, or a new one) or the merchant has no booking with a category.
+- **Category:** the first request still picks one of the user's categories. If it is the
+  merchant's most common category, it stands. Otherwise, and if the merchant has a history, a
+  second LLM request decides: text only and short (seconds, not the first's minutes), with the
+  merchant, the summary (or items), the total, the shares and the user's categories; the answer
+  is one category. **The category goes to review** (`CategorySuggested`, blocking) if its share
+  is below 5% (also one the merchant never had, or a new one) or the merchant has no booking
+  with a category. `eval` counts how often the second request runs and how often it changes the
+  first's category: if rarely, it goes, and the 5% check applies to the first's.
 - **Backends** (`LedgerBackend`, capability `merchant_history`):
   - `list_merchants() -> Flow<Vec<MerchantRef>>`, `MerchantRef { id, name }` like `AccountRef`
     (Firefly: the expense accounts; JSON Lines: the merchants booked). `BookedReceipt::merchant`
@@ -591,7 +595,8 @@ receipt's is what the LLM read (`BILLA AG`, a misread `SPARO`, a franchisee's co
 **Done when:** unit tests: a register id booked under a merchant finds it whatever the name read;
 a VAT id booked under two merchants decides nothing; a misread name gets the right merchant
 suggested, to review; a category with a share under 5%, and one of a merchant without history, go
-to review, one at 10% does not. `eval` scores merchant and category on the private photos with
+to review, one at 10% does not; a first category that is the merchant's most common one needs
+no second request. `eval` scores merchant and category on the private photos with
 the snapshot of the user's ledger.
 
 ### Phase 9 — Server (`zettel-scan-server`)

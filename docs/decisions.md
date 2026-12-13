@@ -769,9 +769,19 @@ runs.
   review. A merchant the user bought from before is known from the first receipt, also from
   bookings made by hand or by a bank import, and a correction in the ledger counts at once;
   merchant rules would learn only from zettel-scan's own reviews.
-- **The second request** because the merchant is known only after the first: it is what the
-  first one reads. Identifying it before (by VAT id or register id from the OCR text and QR code)
-  could put the shares into the first request; one way for every receipt is simpler.
+- **A second request only where it can change something** (the user's idea): the merchant is
+  known only after the first request, which reads it, so the shares can only go to a second
+  one. The first still picks a category without them; if that is the merchant's most common
+  one, purchase and history agree and it stands. Without history the second request has nothing
+  to add. It runs only when the first's category is not the most common one; `eval` shows
+  whether it then changes enough to stay.
+- **A fresh request, not the first chat continued:** continuing would send the photo and the OCR
+  text again, the bulk of the first request's time, unless the server reuses its prompt cache
+  (llama.cpp does; not every server, so nothing relies on it). The second request sees only the
+  summary; if that proves too little, continuing on a caching server can be measured.
+- **Identifying the merchant before the first request** (by VAT id or register id from the OCR
+  text and QR code) could put the shares into it, but only for receipts with such a key: a second
+  way through the pipeline for little gain.
 - **Merchant keys in the ledger instead of merchant rules:** every booking stores its receipt's
   register id, name as read (normalized) and VAT id; resolution tries them before the name. So a
   merchant confirmed once is found again, also when misread the same way (`SPARO`) or named after
